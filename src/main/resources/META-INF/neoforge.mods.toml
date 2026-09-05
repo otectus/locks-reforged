@@ -18,7 +18,7 @@ Locks is a small, but unique Minecraft mod that introduces flexible and universa
 # NeoForge reads the mixin configs from here, not from a MixinConfigs manifest attribute.
 [[mixins]]
 config="locks.mixins.json"
-
+${carryon_mixin_config}
 [[accessTransformers]]
 file="META-INF/accesstransformer.cfg"
 
@@ -36,7 +36,6 @@ versionRange="${minecraft_version_range}"
 ordering="NONE"
 side="BOTH"
 
-# Phase 10 tightens this range once the Curios 1.21.1 artifact is pinned.
 [[dependencies.${mod_id}]]
 modId="curios"
 type="optional"

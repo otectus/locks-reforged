@@ -2,6 +2,7 @@ package melonslise.locks.common.container;
 
 import java.util.function.Consumer;
 
+import melonslise.locks.common.compat.CuriosHelper;
 import melonslise.locks.common.init.LocksMenuTypes;
 import melonslise.locks.common.init.LocksSoundEvents;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -105,18 +106,11 @@ public class KeyRingContainer extends AbstractContainerMenu
 		return stack;
 	}
 
-	// Phase 10: restore CuriosHelper.findAnyKeyRing(player). Until the Curios compat moves back there is no ring
-	// in a curio slot to find, and the curio branch of the factory is never reached anyway (nothing writes true).
-	private static ItemStack findKeyRingInCurios(Player player)
-	{
-		return ItemStack.EMPTY;
-	}
-
 	public static final IContainerFactory<KeyRingContainer> FACTORY = (id, inv, buffer) ->
 	{
 		boolean isCurio = buffer.readBoolean();
 		if (isCurio)
-			return new KeyRingContainer(id, inv.player, findKeyRingInCurios(inv.player));
+			return new KeyRingContainer(id, inv.player, CuriosHelper.findAnyKeyRing(inv.player));
 		return new KeyRingContainer(id, inv.player, inv.player.getItemInHand(buffer.readEnum(InteractionHand.class)));
 	};
 

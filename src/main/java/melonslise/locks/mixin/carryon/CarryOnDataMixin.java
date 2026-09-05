@@ -22,6 +22,9 @@ import net.minecraft.world.level.block.state.BlockState;
 @Mixin(targets = "tschipp.carryon.common.carry.CarryOnData", remap = false)
 public class CarryOnDataMixin
 {
+	// UNVERIFIED against Carry On 2.2.6 NeoForge: confirm method names/descriptors when libs/ jar is vendored.
+	// Carry On 2.2.x may hold CarryOnData as an entity attachment rather than in the carried "tile"
+	// NBT; if so CarriedLockTransfer's getPersistentData round trip needs revisiting. Do not guess.
 	@Inject(method = "setBlock", at = @At("HEAD"), remap = false)
 	private void locks$captureLock(BlockState state, BlockEntity tile, CallbackInfo ci)
 	{

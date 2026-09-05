@@ -6,6 +6,8 @@ import java.util.OptionalInt;
 import java.util.Optional;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import melonslise.locks.common.compat.CarryOnCompat;
+import melonslise.locks.common.compat.CuriosHelper;
 import melonslise.locks.Locks;
 import melonslise.locks.common.init.LocksEnchantments;
 import melonslise.locks.common.config.LocksClientConfig;
@@ -466,7 +468,7 @@ public final class LocksGameEvents
 				if (!awarenessHandled)
 				{
 					// Check curio slots for a key ring with matching key
-					ItemStack curioRing = findMatchingKeyRingInCurios(player, lkb.lock.id);
+					ItemStack curioRing = CuriosHelper.findMatchingKeyRing(player, lkb.lock.id);
 					if (!curioRing.isEmpty())
 					{
 						IItemHandler curioInv = curioRing.getCapability(Capabilities.ItemHandler.ITEM);
@@ -639,7 +641,7 @@ public final class LocksGameEvents
 			{
 				for(Lockable candidate : intersect)
 				{
-					ItemStack curioRing = findMatchingKeyRingInCurios(player, candidate.lock.id);
+					ItemStack curioRing = CuriosHelper.findMatchingKeyRing(player, candidate.lock.id);
 					if(!curioRing.isEmpty())
 					{
 						IItemHandler curioInv = curioRing.getCapability(Capabilities.ItemHandler.ITEM);
@@ -718,7 +720,7 @@ public final class LocksGameEvents
 			return;
 		if (player.level().isClientSide)
 			return;
-		ItemStack curioRing = findAnyKeyRingInCurios(player);
+		ItemStack curioRing = CuriosHelper.findAnyKeyRing(player);
 		if (curioRing.isEmpty())
 			return;
 		((ServerPlayer) player).openMenu(new KeyRingContainer.Provider(curioRing), new KeyRingContainer.CurioWriter());
@@ -765,7 +767,7 @@ public final class LocksGameEvents
 	{
 		// Carry On posts a BreakEvent as its pickup gate. When our Carry On compat has already authorized
 		// carrying this locked block, let it through instead of vetoing the pickup as an illegal break.
-		if(isAuthorizedCarryOnPickup(e.getPos()))
+		if(CarryOnCompat.isAuthorizedPickup(e.getPos()))
 			return;
 		if(canBreakLockable(e.getPlayer(), e.getPos()))
 			return;
@@ -792,25 +794,5 @@ public final class LocksGameEvents
 			if(lkb.lock.isLocked() && lkb.bb.intersects(pos))
 				return lkb;
 		return null;
-	}
-
-	// Phase 10: restore CuriosHelper.findMatchingKeyRing(player, id) / findAnyKeyRing(player). Until the Curios
-	// compat moves back there is no ring in a curio slot to find, so both authorization paths simply miss and
-	// the interaction falls through to the branch below, exactly as it does without Curios installed.
-	private static ItemStack findMatchingKeyRingInCurios(Player player, int id)
-	{
-		return ItemStack.EMPTY;
-	}
-
-	private static ItemStack findAnyKeyRingInCurios(Player player)
-	{
-		return ItemStack.EMPTY;
-	}
-
-	// Phase 10: restore CarryOnCompat.isAuthorizedPickup(pos). Without the compat nothing ever authorizes a
-	// carried pickup, so every BreakEvent over a locked block is judged as an ordinary break.
-	private static boolean isAuthorizedCarryOnPickup(BlockPos pos)
-	{
-		return false;
 	}
 }

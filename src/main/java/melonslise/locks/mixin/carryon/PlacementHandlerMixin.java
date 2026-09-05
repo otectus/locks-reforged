@@ -30,6 +30,7 @@ import net.minecraft.world.level.block.state.BlockState;
 @Mixin(targets = "tschipp.carryon.common.carry.PlacementHandler", remap = false)
 public class PlacementHandlerMixin
 {
+	// UNVERIFIED against Carry On 2.2.6 NeoForge: confirm method names/descriptors when libs/ jar is vendored.
 	@Inject(
 		method = "tryPlaceBlock",
 		at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;setBlockEntity(Lnet/minecraft/world/level/block/entity/BlockEntity;)V", shift = At.Shift.AFTER, remap = true),
@@ -40,6 +41,7 @@ public class PlacementHandlerMixin
 		restore(player, pos);
 	}
 
+	// UNVERIFIED against Carry On 2.2.6 NeoForge: confirm method names/descriptors when libs/ jar is vendored.
 	@Inject(
 		method = "placeCarried",
 		at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;setBlockEntity(Lnet/minecraft/world/level/block/entity/BlockEntity;)V", shift = At.Shift.AFTER, remap = true),

@@ -3,12 +3,13 @@ package melonslise.locks.common.compat;
 import java.util.List;
 import java.util.stream.Collectors;
 
-import melonslise.locks.common.capability.ILockableHandler;
-import melonslise.locks.common.init.LocksCapabilities;
+import melonslise.locks.common.storage.LockableHandler;
+import melonslise.locks.common.storage.LocksLevelServices;
 import melonslise.locks.common.util.Cuboid6i;
 import melonslise.locks.common.util.Lockable;
 import melonslise.locks.common.util.LocksUtil;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -19,12 +20,17 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 /**
  * Moves Locks Reforged {@link Lockable}s together with a block that Carry On picks up and places.
  *
- * <p>The serialized lockables ride inside the block entity's Forge persistent data ({@code ForgeData}),
- * which Carry On already saves into its carried {@code "tile"} NBT ({@code BlockEntity#saveWithId}) and
- * restores on placement ({@code BlockEntity#loadStatic}). This needs no new storage: the canonical lock
- * store remains the per-chunk {@code LockableStorage} + per-level {@code LockableHandler}, updated here
- * through {@link ILockableHandler#remove(int)} and {@link ILockableHandler#add(Lockable)} which already
- * fan out across every affected chunk, mark them unsaved, and sync clients.
+ * <p>The serialized lockables ride inside the block entity's NeoForge persistent data
+ * ({@code BlockEntity#getPersistentData}), which Carry On already saves into its carried {@code "tile"}
+ * NBT ({@code BlockEntity#saveWithId}) and restores on placement ({@code BlockEntity#loadStatic}). This
+ * needs no new storage: the canonical lock store remains the per-chunk {@code ChunkLockData} + per-level
+ * {@link LockableHandler}, updated here through {@link LockableHandler#remove(int)} and
+ * {@link LockableHandler#add(Lockable)} which already fan out across every affected chunk, mark them
+ * unsaved, and sync clients.
+ *
+ * <p>UNVERIFIED against Carry On 2.2.6 NeoForge: 2.2.x may store its carry data as an entity attachment
+ * rather than in the carried {@code "tile"} NBT, in which case the {@code getPersistentData} round trip
+ * below needs revisiting. Confirm when libs/carryon-neoforge-1.21.1-*.jar is vendored.
  */
 public final class CarriedLockTransfer
 {
@@ -48,13 +54,11 @@ public final class CarriedLockTransfer
 		if (lockables.isEmpty())
 			return;
 
-		ILockableHandler handler = level.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
-		if (handler == null)
-			return;
-
+		LockableHandler handler = LocksLevelServices.get(level);
+		HolderLookup.Provider provider = level.registryAccess();
 		ListTag list = new ListTag();
 		for (Lockable lkb : lockables)
-			list.add(Lockable.toNbt(lkb));
+			list.add(Lockable.toNbt(provider, lkb));
 
 		CompoundTag data = be.getPersistentData();
 		data.put(KEY_LOCKABLES, list);
@@ -85,15 +89,13 @@ public final class CarriedLockTransfer
 		int dy = placePos.getY() - oldOrigin.getY();
 		int dz = placePos.getZ() - oldOrigin.getZ();
 
-		ILockableHandler handler = level.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
-		if (handler == null)
-			return;
-
+		LockableHandler handler = LocksLevelServices.get(level);
+		HolderLookup.Provider provider = level.registryAccess();
 		ListTag list = data.getList(KEY_LOCKABLES, Tag.TAG_COMPOUND);
 		int restored = 0;
 		for (int i = 0; i < list.size(); ++i)
 		{
-			Lockable original = Lockable.fromNbt(list.getCompound(i));
+			Lockable original = Lockable.fromNbt(provider, list.getCompound(i));
 			Cuboid6i newBox = original.bb.offset(dx, dy, dz);
 			Lockable moved = movedCopy(original, newBox);
 			if (handler.add(moved))

@@ -7,8 +7,8 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import melonslise.locks.Locks;
-import melonslise.locks.common.capability.ILockableHandler;
-import melonslise.locks.common.init.LocksCapabilities;
+import melonslise.locks.common.storage.LockableHandler;
+import melonslise.locks.common.storage.LocksLevelServices;
 import melonslise.locks.common.util.Cuboid6i;
 import melonslise.locks.common.util.Lockable;
 import melonslise.locks.common.util.LocksUtil;
@@ -19,7 +19,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
-import net.minecraftforge.fml.ModList;
+import net.neoforged.fml.ModList;
 
 /**
  * Soft compatibility with the "Respawning Structures" mod (someaddons/respawningstructures).
@@ -90,10 +90,7 @@ public final class RespawningStructuresCompat
 
 	private static void relock(ServerLevel level, StructureStart start)
 	{
-		ILockableHandler handler = level.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
-		if(handler == null)
-			return;
-
+		LockableHandler handler = LocksLevelServices.get(level);
 		BoundingBox bb = start.getBoundingBox();
 		Cuboid6i region = new Cuboid6i(new BlockPos(bb.minX(), bb.minY(), bb.minZ()), new BlockPos(bb.maxX(), bb.maxY(), bb.maxZ()));
 

@@ -7,7 +7,7 @@ import melonslise.locks.common.init.LocksItems;
 import melonslise.locks.common.init.LocksTagHelper;
 import melonslise.locks.common.item.KeyRingItem;
 import melonslise.locks.common.item.LockItem;
-import melonslise.locks.common.item.LockingItem;
+import melonslise.locks.common.item.LocksItemData;
 import melonslise.locks.common.util.Lockable;
 import melonslise.locks.common.util.LocksUtil;
 import net.minecraft.core.BlockPos;
@@ -15,7 +15,7 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
-import net.minecraftforge.fml.ModList;
+import net.neoforged.fml.ModList;
 
 import java.util.UUID;
 
@@ -32,7 +32,7 @@ public final class CarryOnCompat
 	private static boolean curiosLoaded = false;
 
 	// Marks the block position currently being picked up by an authorized Carry On carry, so that
-	// LocksForgeEvents.onBlockBreak (which Carry On triggers as its pickup gate) does not veto it.
+	// LocksGameEvents.onBlockBreak (which Carry On triggers as its pickup gate) does not veto it.
 	// Server pickup runs on the main thread; the marker is scoped to the single tryPickUpBlock call.
 	private static final ThreadLocal<BlockPos> AUTHORIZED_PICKUP = new ThreadLocal<>();
 
@@ -116,7 +116,7 @@ public final class CarryOnCompat
 				continue;
 			if (stack.getItem() == LocksItems.MASTER_KEY.get())
 				return true;
-			if (LocksTagHelper.isKey(stack) && LockingItem.getOrSetId(stack) == lockId)
+			if (LocksTagHelper.isKey(stack) && LocksItemData.getOrSetLockId(stack) == lockId)
 				return true;
 			if (stack.getItem() == LocksItems.KEY_RING.get() && KeyRingItem.containsId(stack, lockId))
 				return true;
@@ -134,7 +134,7 @@ public final class CarryOnCompat
 		AUTHORIZED_PICKUP.remove();
 	}
 
-	/** Read by LocksForgeEvents.onBlockBreak to let an authorized Carry On pickup through. */
+	/** Read by LocksGameEvents.onBlockBreak to let an authorized Carry On pickup through. */
 	public static boolean isAuthorizedPickup(BlockPos pos)
 	{
 		BlockPos marked = AUTHORIZED_PICKUP.get();

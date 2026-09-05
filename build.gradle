@@ -16,7 +16,7 @@ java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
 // Carry On compatibility is optional and compiled only when its jar is vendored under libs/ (gitignored).
 // The compat uses mixins that need the target classes on the compile classpath, so when the jar is absent
-// we skip the whole thing: exclude the compat sources + mixin config. The mod still builds fine.
+// we skip those: exclude the mixin sources + mixin config. The mod still builds fine.
 // Glob-tolerant so the Carry On version can move without editing this file.
 ext.carryOnJars = fileTree('libs') { include 'carryon-neoforge-*.jar' }
 ext.hasCarryOn = !carryOnJars.isEmpty()
@@ -72,12 +72,12 @@ neoForge {
 
 sourceSets.main.resources { srcDir 'src/generated/resources' }
 
+// Only the mixins under mixin/carryon reference Carry On classes (by name, remap = false), so they are
+// the only sources that need the vendored jar on the compile classpath. CarryOnCompat and
+// CarriedLockTransfer touch nothing but Minecraft and Locks' own types, so they always compile and the
+// call sites in LocksGameEvents/LocksModEvents can reference them directly -- same split as 1.20.1.
 if (!hasCarryOn) {
-    sourceSets.main.java {
-        exclude 'melonslise/locks/mixin/carryon/**'
-        exclude 'melonslise/locks/common/compat/CarryOn*'
-        exclude 'melonslise/locks/common/compat/CarriedLockTransfer*'
-    }
+    sourceSets.main.java { exclude 'melonslise/locks/mixin/carryon/**' }
     processResources { exclude 'locks_carryon.mixins.json' }
 }
 
@@ -90,14 +90,20 @@ repositories {
 }
 
 dependencies {
-    // Phase 10: Curios compileOnly API + localRuntime full jar go here.
+    // Curios, optional. compileOnly the API-only classifier so CuriosCompat resolves at compile time
+    // without dragging the mod itself onto the classpath; runtimeOnly the full jar so runClient can
+    // actually exercise the curio slot. ModDevGradle 2.0.141 defines no localRuntime configuration,
+    // so runtimeOnly is the available equivalent. Neither ends up in the jar; the dependency in
+    // neoforge.mods.toml stays optional.
+    compileOnly "top.theillusivec4.curios:curios-neoforge:${curios_version}:api"
+    runtimeOnly "top.theillusivec4.curios:curios-neoforge:${curios_version}"
 
     if (project.hasCarryOn) {
         // Carry On, vendored under libs/. compileOnly so the mixins can resolve their targets at compile
-        // time; localRuntime so they can be exercised under runClient/runServer. Neither is shipped.
+        // time; runtimeOnly so they can be exercised under runClient/runServer. Neither is shipped.
         // No fg.deobf: dev and production both run official Mojang names on 1.21.1.
         compileOnly files(carryOnJars)
-        localRuntime files(carryOnJars)
+        runtimeOnly files(carryOnJars)
     }
 
     // MixinExtras ships with NeoForge, so there is no explicit dependency and no annotation processor:
@@ -128,6 +134,11 @@ tasks.named('processResources', ProcessResources).configure {
             loader_version_range: loader_version_range,
             mod_id: mod_id, mod_name: mod_name, mod_license: mod_license,
             mod_version: mod_version, mod_authors: mod_authors,
+            // NeoForge reads mixin configs from neoforge.mods.toml, so the Carry On config has to be
+            // listed there only when its jar was vendored -- listing a config whose file processResources
+            // excluded aborts mixin bootstrap. This replaces the 1.20.1 conditional MixinConfigs manifest
+            // attribute.
+            carryon_mixin_config: hasCarryOn ? '\n[[mixins]]\nconfig="locks_carryon.mixins.json"\n' : '',
     ]
     inputs.properties replaceProperties
 

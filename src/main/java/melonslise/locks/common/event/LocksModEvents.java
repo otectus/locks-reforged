@@ -1,6 +1,9 @@
 package melonslise.locks.common.event;
 
 import melonslise.locks.Locks;
+import melonslise.locks.common.compat.CarryOnCompat;
+import melonslise.locks.common.compat.CuriosHelper;
+import melonslise.locks.common.compat.RespawningStructuresCompat;
 import melonslise.locks.common.config.LocksConfig;
 import melonslise.locks.common.config.LocksServerConfig;
 import melonslise.locks.common.init.LockTypeRegistry;
@@ -25,7 +28,9 @@ public final class LocksModEvents
 	@SubscribeEvent
 	public static void onSetup(FMLCommonSetupEvent e)
 	{
-		// Phase 10: e.enqueueWork(CuriosHelper::init / RespawningStructuresCompat::init / CarryOnCompat::init).
+		e.enqueueWork(CuriosHelper::init);
+		e.enqueueWork(RespawningStructuresCompat::init);
+		e.enqueueWork(CarryOnCompat::init);
 	}
 
 	@SubscribeEvent
