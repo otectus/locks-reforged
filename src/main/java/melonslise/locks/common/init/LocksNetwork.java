@@ -1,0 +1,147 @@
+package melonslise.locks.common.init;
+
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import melonslise.locks.Locks;
+import melonslise.locks.common.container.LockPickingContainer;
+import melonslise.locks.common.network.toclient.AddLockablePayload;
+import melonslise.locks.common.network.toclient.AddLockableToChunkPayload;
+import melonslise.locks.common.network.toclient.RemoveLockablePayload;
+import melonslise.locks.common.network.toclient.TryPinResultPayload;
+import melonslise.locks.common.network.toclient.UpdateLockablePayload;
+import melonslise.locks.common.network.toserver.TryPinPayload;
+import melonslise.locks.common.storage.ChunkLockData;
+import melonslise.locks.common.storage.LockableHandler;
+import melonslise.locks.common.storage.LocksLevelServices;
+import melonslise.locks.common.util.Lockable;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+
+/*
+ * Payload registration and handling. RegisterPayloadHandlersEvent is an IModBusEvent, so @EventBusSubscriber routes
+ * it to the mod bus on its own.
+ *
+ * The clientbound handlers live here, in a common class, and must stay free of net.minecraft.client imports: the level
+ * comes from the context player, not from Minecraft. The one client-only side effect (the lock-picking screen) is
+ * reached through LocksClientPayloadHandler, named only inside a method body so loading this class on a dedicated
+ * server never resolves it.
+ */
+@EventBusSubscriber(modid = Locks.ID)
+public final class LocksNetwork
+{
+	// Bumped 3 -> 4 for the NeoForge payload wire format (§34). The registrar version is exact-match, so a
+	// mismatched client is refused at the handshake instead of decoding bad state.
+	private static final String PROTOCOL_VERSION = "4";
+
+	private LocksNetwork() {}
+
+	@SubscribeEvent
+	public static void registerPayloads(RegisterPayloadHandlersEvent event)
+	{
+		PayloadRegistrar registrar = event.registrar(PROTOCOL_VERSION);
+		registrar.playToClient(AddLockablePayload.TYPE, AddLockablePayload.STREAM_CODEC, LocksNetwork::handleAddLockable);
+		registrar.playToClient(AddLockableToChunkPayload.TYPE, AddLockableToChunkPayload.STREAM_CODEC, LocksNetwork::handleAddLockableToChunk);
+		registrar.playToClient(RemoveLockablePayload.TYPE, RemoveLockablePayload.STREAM_CODEC, LocksNetwork::handleRemoveLockable);
+		registrar.playToClient(UpdateLockablePayload.TYPE, UpdateLockablePayload.STREAM_CODEC, LocksNetwork::handleUpdateLockable);
+		registrar.playToClient(TryPinResultPayload.TYPE, TryPinResultPayload.STREAM_CODEC, LocksNetwork::handleTryPinResult);
+		registrar.playToServer(TryPinPayload.TYPE, TryPinPayload.STREAM_CODEC, LocksNetwork::handleTryPin);
+	}
+
+	private static void handleAddLockable(AddLockablePayload payload, IPayloadContext context)
+	{
+		context.enqueueWork(() ->
+		{
+			// Skip validation on client — server already validated volume and intersection
+			LocksLevelServices.get(context.player().level()).addDirect(payload.lockable());
+		});
+	}
+
+	private static void handleAddLockableToChunk(AddLockableToChunkPayload payload, IPayloadContext context)
+	{
+		context.enqueueWork(() ->
+		{
+			Level world = context.player().level();
+			LockableHandler handler = LocksLevelServices.get(world);
+			// The world handler is the client's authoritative render source, so always register here.
+			Int2ObjectMap<Lockable> lkbs = handler.getLoaded();
+			Lockable existing = lkbs.get(payload.lockable().id);
+			final Lockable lkb;
+			if(existing == lkbs.defaultReturnValue())
+			{
+				lkb = payload.lockable();
+				lkb.addObserver(handler);
+				lkbs.put(lkb.id, lkb);
+			}
+			else
+				lkb = existing;
+			// Best-effort: add to the chunk's storage only if it is already loaded. NEVER force-load the
+			// chunk (world.getChunk(x, z) would create one, corrupting the client chunk lifecycle).
+			ChunkAccess ca = world.getChunk(payload.x(), payload.z(), ChunkStatus.FULL, false);
+			if(ca instanceof LevelChunk ch)
+				ChunkLockData.add(ch, lkb);
+		});
+	}
+
+	private static void handleRemoveLockable(RemoveLockablePayload payload, IPayloadContext context)
+	{
+		context.enqueueWork(() -> LocksLevelServices.get(context.player().level()).remove(payload.id()));
+	}
+
+	private static void handleUpdateLockable(UpdateLockablePayload payload, IPayloadContext context)
+	{
+		context.enqueueWork(() ->
+		{
+			Int2ObjectMap<Lockable> lkbs = LocksLevelServices.get(context.player().level()).getLoaded();
+			Lockable lkb = lkbs.get(payload.id());
+			if(lkb == lkbs.defaultReturnValue())
+				return;
+			lkb.lock.setLocked(payload.locked());
+		});
+	}
+
+	private static void handleTryPinResult(TryPinResultPayload payload, IPayloadContext context)
+	{
+		context.enqueueWork(() ->
+		{
+			// instanceof, not getType(): AbstractContainerMenu#getType throws for menus built with a null type,
+			// and InventoryMenu — every player's default containerMenu — is one of those.
+			if(!(context.player().containerMenu instanceof LockPickingContainer lpc))
+				return;
+			lpc.handlePin(payload.correct(), payload.reset());
+			// Screen animation. Clientbound handler, so this only ever runs on a client.
+			melonslise.locks.client.network.LocksClientPayloadHandler.onTryPinResult(payload.correct(), payload.reset());
+		});
+	}
+
+	private static void handleTryPin(TryPinPayload payload, IPayloadContext context)
+	{
+		context.enqueueWork(() ->
+		{
+			Player player = context.player();
+			if(!(player instanceof ServerPlayer sender))
+				return;
+			// The menu is the session: it carries the player it was opened for, so a payload arriving without one
+			// open, or against someone else's menu, is dropped rather than acted on (§37).
+			if(!(sender.containerMenu instanceof LockPickingContainer lpc) || lpc.player != sender)
+			{
+				Locks.LOGGER.debug("Dropping try_pin from {}: no lock-picking session open for this player", sender.getGameProfile().getName());
+				return;
+			}
+			// The client sends nothing but the pin. Bounds, lock state, mode, reach, config and item
+			// requirements are all re-decided here.
+			if(payload.pin() < 0 || payload.pin() >= lpc.lockable.lock.getLength())
+				return;
+			if(!lpc.canAttempt(sender))
+				return;
+			lpc.tryPin(payload.pin());
+		});
+	}
+}

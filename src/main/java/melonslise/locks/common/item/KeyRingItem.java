@@ -2,6 +2,8 @@ package melonslise.locks.common.item;
 
 import java.util.OptionalInt;
 
+import melonslise.locks.common.container.KeyRingContainer;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.InteractionResultHolder;
@@ -49,8 +51,10 @@ public class KeyRingItem extends Item
 	public InteractionResultHolder<ItemStack> use(Level world, Player player, InteractionHand hand)
 	{
 		ItemStack stack = player.getItemInHand(hand);
-		// Phase 5: reopen KeyRingContainer through IPlayerExtension#openMenu(MenuProvider, Consumer<RegistryFriendlyByteBuf>)
-		// once the menu and its payload move back.
+		// NeoForge folded Forge's NetworkHooks.openScreen into the player itself; the writer supplies the same extra
+		// data the 1.20.1 call did (curio flag + hand) for KeyRingContainer.FACTORY to read back.
+		if(!world.isClientSide && player instanceof ServerPlayer serverPlayer)
+			serverPlayer.openMenu(new KeyRingContainer.Provider(stack), new KeyRingContainer.Writer(hand));
 		return new InteractionResultHolder<>(InteractionResult.PASS, stack);
 	}
 }

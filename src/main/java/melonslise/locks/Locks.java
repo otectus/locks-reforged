@@ -14,6 +14,7 @@ import melonslise.locks.common.init.LocksCreativeTabs;
 import melonslise.locks.common.init.LocksDataComponents;
 import melonslise.locks.common.init.LocksFeatures;
 import melonslise.locks.common.init.LocksItems;
+import melonslise.locks.common.init.LocksMenuTypes;
 import melonslise.locks.common.init.LocksPlacements;
 import melonslise.locks.common.init.LocksRecipeSerializers;
 import melonslise.locks.common.init.LocksSoundEvents;
@@ -40,7 +41,7 @@ public final class Locks
 		LocksSoundEvents.register(modBus);
 		LocksPlacements.register(modBus);
 		LocksFeatures.register(modBus);
-		// Phase 5: LocksMenuTypes.register(modBus)
+		LocksMenuTypes.register(modBus);
 		LocksRecipeSerializers.register(modBus);
 		LocksCreativeTabs.register(modBus);
 		LocksAttachments.register(modBus);

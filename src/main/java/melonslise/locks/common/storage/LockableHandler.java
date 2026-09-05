@@ -10,6 +10,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import melonslise.locks.Locks;
+import melonslise.locks.common.network.LocksSync;
+import melonslise.locks.common.network.toclient.AddLockablePayload;
+import melonslise.locks.common.network.toclient.AddLockableToChunkPayload;
+import melonslise.locks.common.network.toclient.RemoveLockablePayload;
+import melonslise.locks.common.network.toclient.UpdateLockablePayload;
 import melonslise.locks.common.util.Lockable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -163,7 +168,7 @@ public class LockableHandler implements Observer
 		if(this.world.isClientSide)
 			lkb.swing(10);
 		else
-			this.syncAdd(lkb, chs);
+			this.syncAdd(lkb);
 		return true;
 	}
 
@@ -215,7 +220,7 @@ public class LockableHandler implements Observer
 		// Do client/server extras
 		if(this.world.isClientSide)
 			return true;
-		this.syncRemove(id, chs);
+		this.syncRemove(lkb);
 		return true;
 	}
 
@@ -289,6 +294,9 @@ public class LockableHandler implements Observer
 		});
 	}
 
+	// Phase 6/8: §68/§102 replace this Observable chain with explicit markDirty/update calls from
+	// LocksUtil.setLocked. That mutation API is still parked (Phase 6) and the client renderer that also listens
+	// (Phase 8) has not moved back, so the observer stays for now and the wiring is judged in one place later.
 	@Override
 	public void update(Observable o, Object arg)
 	{
@@ -307,16 +315,36 @@ public class LockableHandler implements Observer
 		return 6;
 	}
 
-	// Phase 5: LocksSync -- these become payload sends over the NeoForge PayloadRegistrar. No-ops until then, so the
-	// server-side bookkeeping above is already in its final shape.
-	private void syncAdd(Lockable lkb, List<LevelChunk> chunks) {}
+	// Server-side client sync. Every one of these also drops the cached block capabilities over the lockable, so the
+	// Phase 7 locked-container provider is re-queried after a lock appears, vanishes or changes state.
+	private void syncAdd(Lockable lkb)
+	{
+		if(!(this.world instanceof ServerLevel serverWorld))
+			return;
+		LocksSync.invalidateCapabilities(serverWorld, lkb.bb);
+		LocksSync.sendToTrackingArea(serverWorld, lkb.bb, new AddLockablePayload(lkb));
+	}
 
-	// Phase 5: LocksSync
-	private void syncRemove(int id, List<LevelChunk> chunks) {}
+	private void syncRemove(Lockable lkb)
+	{
+		if(!(this.world instanceof ServerLevel serverWorld))
+			return;
+		LocksSync.invalidateCapabilities(serverWorld, lkb.bb);
+		LocksSync.sendToTrackingArea(serverWorld, lkb.bb, new RemoveLockablePayload(lkb.id));
+	}
 
-	// Phase 5: LocksSync
-	private void syncUpdate(Lockable lkb) {}
+	private void syncUpdate(Lockable lkb)
+	{
+		if(!(this.world instanceof ServerLevel serverWorld))
+			return;
+		LocksSync.invalidateCapabilities(serverWorld, lkb.bb);
+		LocksSync.sendToTrackingArea(serverWorld, lkb.bb, new UpdateLockablePayload(lkb));
+	}
 
-	// Phase 5: LocksSync
-	private void syncAddToChunk(Lockable lkb, LevelChunk chunk) {}
+	private void syncAddToChunk(Lockable lkb, LevelChunk chunk)
+	{
+		if(!(this.world instanceof ServerLevel serverWorld))
+			return;
+		LocksSync.sendToChunk(serverWorld, chunk.getPos(), new AddLockableToChunkPayload(lkb, chunk));
+	}
 }
