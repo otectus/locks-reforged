@@ -27,3 +27,8 @@ Thumbs.db
 
 # Local dependency jars for runtime testing (not build inputs)
 /libs/
+
+# ModDevGradle runs and datagen output
+runs/
+/src/generated/
+!/src/generated/.cache/

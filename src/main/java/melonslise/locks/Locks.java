@@ -3,21 +3,9 @@ package melonslise.locks;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import melonslise.locks.common.config.LocksClientConfig;
-import melonslise.locks.common.config.LocksConfig;
-import melonslise.locks.common.config.LocksServerConfig;
-import melonslise.locks.common.init.LocksBlocks;
-import melonslise.locks.common.init.LocksCreativeTabs;
-import melonslise.locks.common.init.LocksEnchantments;
-import melonslise.locks.common.init.LocksFeatures;
-import melonslise.locks.common.init.LocksItems;
-import melonslise.locks.common.init.LocksMenuTypes;
-import melonslise.locks.common.init.LocksPlacements;
-import melonslise.locks.common.init.LocksRecipeSerializers;
-import melonslise.locks.common.init.LocksSoundEvents;
-import net.minecraftforge.fml.ModLoadingContext;
-import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.fml.config.ModConfig.Type;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.common.Mod;
 
 @Mod(Locks.ID)
 public final class Locks
@@ -26,20 +14,10 @@ public final class Locks
 
 	public static final Logger LOGGER = LogManager.getLogger();
 
-	public Locks()
+	public Locks(IEventBus modBus, ModContainer container)
 	{
-		ModLoadingContext.get().registerConfig(Type.SERVER, LocksServerConfig.SPEC);
-		ModLoadingContext.get().registerConfig(Type.COMMON, LocksConfig.SPEC);
-		ModLoadingContext.get().registerConfig(Type.CLIENT, LocksClientConfig.SPEC);
-
-		LocksBlocks.register();
-		LocksItems.register();
-		LocksEnchantments.register();
-		LocksSoundEvents.register();
-		LocksPlacements.register();
-		LocksFeatures.register();
-		LocksMenuTypes.register();
-		LocksRecipeSerializers.register();
-		LocksCreativeTabs.register();
+		LOGGER.info("Locks Reforged NeoForge port skeleton");
+		// Phase 1: LocksBlocks.register(modBus) etc.
+		// Phase 6: container.registerConfig(...)
 	}
 }

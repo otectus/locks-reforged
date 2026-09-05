@@ -1,142 +1,112 @@
-buildscript {
-    repositories {
-        maven { url = 'https://maven.minecraftforge.net' }
-        maven { url = 'https://repo.spongepowered.org/repository/maven-public/' }
-        mavenCentral()
-    }
-    dependencies {
-        classpath group: 'net.minecraftforge.gradle', name: 'ForgeGradle', version: '[6.0,6.2)', changing: true
-        classpath group: 'org.spongepowered', name: 'mixingradle', version: '0.7-SNAPSHOT'
-    }
+plugins {
+    id 'idea'
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.141'
 }
 
-apply plugin: 'net.minecraftforge.gradle'
-apply plugin: 'org.spongepowered.mixin'
-apply plugin: 'eclipse'
-apply plugin: 'maven-publish'
+version = mod_version
+group = mod_group_id
 
-version = project.mod_version
-group = project.mod_group_id
-archivesBaseName = 'locks_reforged'
+base {
+    archivesName = mod_id
+}
 
-java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+// Minecraft 1.20.5+ requires Java 21. The foojay resolver provisions it if the system JDK is older.
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
-// Carry On compatibility is optional and compiled only when its jar is vendored under libs/ (gitignored,
-// like respawningstructures). Unlike that reflection-based compat, the Carry On compat uses mixins that
-// need the target classes on the compile classpath, so when the jar is absent we skip the whole thing:
-// exclude the compat mixin sources + config and drop the extra mixin wiring. The mod still builds fine.
-ext.carryOnJar = file('libs/carryon-forge-1.20.1-2.1.2.7.jar')
-ext.hasCarryOn = carryOnJar.exists()
-if (!hasCarryOn)
-    logger.lifecycle("Carry On jar not found at ${carryOnJar} — building without Carry On compatibility.")
+// Carry On compatibility is optional and compiled only when its jar is vendored under libs/ (gitignored).
+// The compat uses mixins that need the target classes on the compile classpath, so when the jar is absent
+// we skip the whole thing: exclude the compat sources + mixin config. The mod still builds fine.
+// Glob-tolerant so the Carry On version can move without editing this file.
+ext.carryOnJars = fileTree('libs') { include 'carryon-neoforge-*.jar' }
+ext.hasCarryOn = !carryOnJars.isEmpty()
+if (hasCarryOn)
+    logger.lifecycle("Carry On jar found (${carryOnJars.files*.name.join(', ')}) — building with Carry On compatibility.")
+else
+    logger.lifecycle("Carry On jar not found under libs/ — building without Carry On compatibility.")
 
-minecraft {
-    mappings channel: project.mapping_channel, version: project.mapping_version
+neoForge {
+    version = project.neoforge_version
 
-    accessTransformer = file('src/main/resources/META-INF/accesstransformer.cfg')
+    // Mojang official names only; no Parchment.
+
+    // Phase 7: the access transformer is parked at src/unported/resources/accesstransformer.cfg.
+    // ModDevGradle fails createMinecraftArtifacts outright when the file it is pointed at does not
+    // exist, so this stays commented out until Phase 7 restores it to src/main/resources/META-INF/.
+    // accessTransformers {
+    //     from('src/main/resources/META-INF/accesstransformer.cfg')
+    // }
 
     runs {
         client {
-            workingDirectory project.file('run')
-
-            arg "-mixin.config=${project.mod_id}.mixins.json"
-            if (project.hasCarryOn) arg "-mixin.config=${project.mod_id}_carryon.mixins.json"
-
-            property 'forge.logging.console.level', 'info'
-            property 'mixin.env.remapRefMap', 'true'
-            property 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
-
-            mods {
-                "${project.mod_id}" {
-                    source sourceSets.main
-                }
-            }
+            client()
+            gameDirectory = project.file('run')
         }
-
         server {
-            workingDirectory project.file('run')
-
-            arg "-mixin.config=${project.mod_id}.mixins.json"
-            if (project.hasCarryOn) arg "-mixin.config=${project.mod_id}_carryon.mixins.json"
-
-            property 'forge.logging.console.level', 'info'
-            property 'mixin.env.remapRefMap', 'true'
-            property 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
-
-            mods {
-                "${project.mod_id}" {
-                    source sourceSets.main
-                }
-            }
+            server()
+            gameDirectory = project.file('run-server')
+            programArgument '--nogui'
         }
-
         data {
-            workingDirectory project.file('run')
-
-            property 'forge.logging.console.level', 'info'
-
-            args '--mod', project.mod_id, '--all', '--output', file('src/generated/resources/'), '--existing', file('src/main/resources/')
-
-            mods {
-                "${project.mod_id}" {
-                    source sourceSets.main
-                }
-            }
+            data()
+            gameDirectory = project.file('run-data')
+            programArguments.addAll '--mod', project.mod_id, '--all',
+                    '--output', file('src/generated/resources/').absolutePath,
+                    '--existing', file('src/main/resources/').absolutePath
+        }
+        configureEach {
+            systemProperty 'forge.logging.markers', 'REGISTRIES'
+            logLevel = org.slf4j.event.Level.DEBUG
         }
     }
-}
 
-processResources {
-    // Track mod_version as a task input so changing the version in gradle.properties invalidates this task.
-    // Without this, `expand` does not register the property as an input and processResources stays UP-TO-DATE,
-    // baking a stale version into mods.toml even though the jar filename updates (the recurring mislabel bug).
-    inputs.property 'mod_version', project.mod_version
-    filesMatching('META-INF/mods.toml') {
-        expand 'mod_version': project.mod_version
+    mods {
+        "${mod_id}" {
+            sourceSet sourceSets.main
+        }
+    }
+
+    // The pure-data tests (geometry, NBT round-trips) need real Minecraft classes on the test classpath.
+    unitTest {
+        enable()
+        testedMod = mods."${mod_id}"
     }
 }
 
 sourceSets.main.resources { srcDir 'src/generated/resources' }
 
 if (!hasCarryOn) {
-    sourceSets.main.java { exclude 'melonslise/locks/mixin/carryon/**' }
+    sourceSets.main.java {
+        exclude 'melonslise/locks/mixin/carryon/**'
+        exclude 'melonslise/locks/common/compat/CarryOn*'
+        exclude 'melonslise/locks/common/compat/CarriedLockTransfer*'
+    }
     processResources { exclude 'locks_carryon.mixins.json' }
 }
 
 repositories {
     maven {
-        name = "Illusive Soulworks"
-        url = "https://maven.theillusivec4.top/"
+        name = 'Curios'
+        url = 'https://maven.theillusivec4.top/'
     }
-    // Vendored mod jars under libs/ (gitignored). flatDir lets fg.deobf() remap them from production
-    // to dev mappings, which files(...) cannot do.
-    flatDir { dirs 'libs' }
     mavenCentral()
 }
 
 dependencies {
-    minecraft "net.minecraftforge:forge:${project.minecraft_version}-${project.forge_version}"
-    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
-    compileOnly fg.deobf("top.theillusivec4.curios:curios-forge:5.14.1+1.20.1:api")
-    runtimeOnly fg.deobf("top.theillusivec4.curios:curios-forge:5.14.1+1.20.1")
+    // Phase 10: Curios compileOnly API + localRuntime full jar go here.
 
     if (project.hasCarryOn) {
-        // MixinExtras @Local (used by the Carry On placement mixin). Forge 47.2 bundles MixinExtras at
-        // runtime, so this is compileOnly for the annotation only.
-        compileOnly "io.github.llamalad7:mixinextras-common:0.4.0"
-
-        // Carry On, resolved from the flatDir 'libs' repo (file: libs/carryon-forge-1.20.1-2.1.2.7.jar).
-        // compileOnly so the mixin annotation processor can resolve the target classes (tschipp.carryon.*)
-        // at compile time; runtimeOnly so the compat mixins can be exercised via runClient/runServer.
-        // Neither is bundled in the shipped jar. The group is arbitrary/ignored by flatDir; name+version
-        // must match the filename so fg.deobf can remap it from production to dev mappings.
-        compileOnly fg.deobf("blank:carryon-forge-1.20.1:2.1.2.7")
-        runtimeOnly fg.deobf("blank:carryon-forge-1.20.1:2.1.2.7")
+        // Carry On, vendored under libs/. compileOnly so the mixins can resolve their targets at compile
+        // time; localRuntime so they can be exercised under runClient/runServer. Neither is shipped.
+        // No fg.deobf: dev and production both run official Mojang names on 1.21.1.
+        compileOnly files(carryOnJars)
+        localRuntime files(carryOnJars)
     }
 
-    // Unit tests for pure logic (geometry, NBT round-trips, id counter). testImplementation extends
-    // implementation, so the deobfuscated Minecraft classpath is available — sufficient for the plain data
-    // classes these tests touch (BlockPos, CompoundTag, byte arrays); no FML/Bootstrap launch required.
+    // MixinExtras ships with NeoForge, so there is no explicit dependency and no annotation processor:
+    // ModDevGradle wires Mixin through NeoForge and 1.21.1 needs no refmap.
+
+    // Unit tests for pure logic (geometry, NBT round-trips, id counter).
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
@@ -145,26 +115,44 @@ test {
     useJUnitPlatform()
 }
 
-mixin {
-    add sourceSets.main, "${project.mod_id}.refmap.json"
-    config "${project.mod_id}.mixins.json"
-    if (project.hasCarryOn)
-        config "${project.mod_id}_carryon.mixins.json"
+// Expand metadata placeholders into neoforge.mods.toml / pack.mcmeta at build time.
+tasks.named('processResources', ProcessResources).configure {
+    // Without this the expansion is written in the platform charset, which cannot encode every
+    // character the metadata carries and emits '?' bytes mid-sequence, producing a
+    // neoforge.mods.toml that is not valid UTF-8.
+    filteringCharset = 'UTF-8'
+
+    // Tracked as task inputs so changing a version in gradle.properties invalidates this task.
+    // Without this, `expand` does not register the properties as inputs and processResources stays
+    // UP-TO-DATE, baking a stale version into the metadata even though the jar filename updates.
+    var replaceProperties = [
+            minecraft_version: minecraft_version, minecraft_version_range: minecraft_version_range,
+            neoforge_version: neoforge_version, neoforge_version_range: neoforge_version_range,
+            loader_version_range: loader_version_range,
+            mod_id: mod_id, mod_name: mod_name, mod_license: mod_license,
+            mod_version: mod_version, mod_authors: mod_authors,
+    ]
+    inputs.properties replaceProperties
+
+    filesMatching(['META-INF/neoforge.mods.toml', 'pack.mcmeta']) {
+        expand replaceProperties + [project: project]
+    }
 }
 
-jar {
+tasks.named('jar', Jar).configure {
     manifest {
         attributes([
-            "Specification-Title"     : project.mod_id,
-            "Specification-Vendor"    : project.mod_authors,
-            "Specification-Version"   : project.mod_version,
-            "Implementation-Title"    : project.mod_id,
-            "Implementation-Version"  : project.mod_version,
-            "Implementation-Vendor"   : project.mod_authors,
-            "Implementation-Timestamp": new Date().format("yyyy-MM-dd'T'HH:mm:ssZ"),
-            "MixinConfigs"            : project.hasCarryOn ? "${project.mod_id}.mixins.json,${project.mod_id}_carryon.mixins.json" : "${project.mod_id}.mixins.json"
+                'Specification-Title'     : mod_id,
+                'Specification-Vendor'    : mod_authors,
+                'Specification-Version'   : '1',
+                'Implementation-Title'    : project.name,
+                'Implementation-Version'  : project.jar.archiveVersion,
+                'Implementation-Vendor'   : mod_authors
         ])
     }
 }
 
-jar.finalizedBy('reobfJar')
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 21
+}
