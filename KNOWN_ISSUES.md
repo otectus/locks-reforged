@@ -1,6 +1,57 @@
-# Locks Mod 1.20.1 - Known Issues
+# Locks Mod Known Issues & Status
 
-## Port-Specific Notes
+## NeoForge 1.21.1 Port Status
+
+### Verified (as of commit 8214b7a)
+- **Compilation**: `./gradlew compileJava` clean
+- **Tests**: `./gradlew test` passes (15 test classes, 116 test methods covering components, legacy migration, payload codecs, steel condition codec, container policies, lock/lockable geometry, recipes, enchantments, and storage indices)
+- **Build**: `./gradlew build` produces runnable JAR
+- **Dedicated Server**: boots to `Done` with no datapack/mixin/registry errors
+- **9 Common Mixins**: all apply at runtime without MixinApplyError
+- **Carry On Compat**: mechanically ported but not runtime-verified (3 mixins + plugin, compiled only when `libs/carryon-neoforge-*.jar` is vendored)
+
+### Bug Fixes During Port
+- **NativeSteelCondition.Query.CODEC**: unknown `query` values in condition JSON now yield a codec error in the datapack loader (not an exception out of recipe parsing)
+- **Villager/Wanderer Trade Handlers**: now read config defaults via `cfg()` when server config is not yet loaded at `WorldLoader` bootstrap phase; log a one-time warning if defaults were used
+
+### Manual QA Still Required (Client could not be launched in port session)
+1. **Lock models**: render at `RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS` with fallback stages. Verify visual correctness underwater and with Fabulous graphics; check fallback render paths if primary stage fails
+2. **HUD tooltip layer**: registered via `RegisterGuiLayersEvent` above `VanillaGuiLayers.HOTBAR`. Verify layer ordering and occlusion (does not overlap tooltips/hud incorrectly)
+3. **BufferUploader inside GuiGraphics layer**: may have pending batch; if art is missing, add `gui.flush()` before raw draw
+4. **Projection math**: `GameRenderer.getFov()` is now `double` (was `float`); verify `worldToScreen` at non-default FOV and with view bobbing
+5. **LockPickingScreen background blur**: removal of duplicate `renderBackground` call must be verified to not regress blur/darkening
+6. **Key ring model predicate**: verify item model renders in the curio slot
+7. **Pin animation end-to-end**: `TryPinResultPayload` → `LockPickingContainer#handlePin` → `LockPickingScreen#handlePin` in both itemless and item-backed modes
+8. **Selection box render type**: verify unlock-target box renders and is selectable
+
+### Unverified Integrations
+- **Carry On 2.2.x Compatibility**: 3 mixins ported mechanically with target method names/descriptors from 1.20.1 Carry On 2.1.2.7. Carry On 2.2.x may have changed method signatures or hold its data as entity attachment (affects `CarriedLockTransfer` serialization path). Build succeeds only when `libs/carryon-neoforge-*.jar` is present
+- **Respawning Structures 4.4 Compat**: reflective member names unconfirmed against actual 4.4 build; a mismatch logs one warning and disables integration
+
+### Legacy World Upgrade
+- **Migration code exists** (`LegacyChunkMigration`, `LegacyStacks`, `LocksItemData.migrateLegacy`, `verifyComponentsAfterLoad`)
+- **Fixture-tested**: unit tests cover NBT→DataComponents migration with SNBT test data
+- **No real-world 1.7.x world has been upgraded yet** in this port session
+- Path: 1.20.1 chunk NBT with `ForgeCaps` → `DataFixer.References.ITEM_STACK` → new `locks:lockable_storage` attachment (registry path matches old capability key for recognition)
+
+### Not Done / Deferred
+- **Observable/Observer chain in LockableHandler** (doc §68): retained from 1.20.1 (intended design holds explicit `markDirty` call path; not refactored to auto-track)
+- **C2ME Regression Test** (doc §130): not re-run on 1.21.1
+- **GameTests** (doc §127): none present
+- **MODMAP.md**: not generated (tooling assumes Forge 1.20.1 layout; kept out-of-tree for accuracy)
+- **Door-Breaking Mobs Gap** (pre-1.7.x): unchanged (mobs that break doors bypass protection via `BreakDoorGoal` → `BlockEvent.BreakEvent`; villager-proof is not zombie-proof)
+
+### Test Focus (What to Run First)
+If manually testing this port:
+1. World load/save cycle with a locked block in-world
+2. Lock picking minigame — visual render, pin touch response, break animation
+3. Dedicated server mode startup and `/reload` command
+4. Enchantment application on a lock item (verify data component swap)
+5. Carry On pickup/place if that jar is vendored
+
+---
+
+## Port-Specific Notes (1.20.1)
 
 1. **Refmap warning in dev**: The mixin refmap (`locks.refmap.json`) shows "could not be read" in the dev environment. This is a known MixinGradle/ForgeGradle cosmetic issue — dev uses official (Mojang) names which match source annotations directly, so no remapping is needed. The refmap IS correctly included in the production JAR. No fix required.
 
@@ -311,20 +362,23 @@ Manual QA (needs a world with Locks + Carry On; not runnable in the headless bui
 ## Testing Status
 
 ### Verified
-- [x] All 16 mixins apply successfully at runtime on both client and dedicated server (no MixinApplyError) — re-verified for 1.7.2
-- [x] Mod loads to title screen without errors
+- [x] All 9 common mixins apply successfully at runtime on dedicated server (no MixinApplyError)
+- [x] Mod loads to `Done` without errors (dedicated server verified)
 - [x] Config files created with correct defaults
 - [x] Creative tab registered
+- [x] Data generation completes (`runData`)
+- [x] 71+ unit tests pass
 
 ### Still Needs Testing
+- [ ] Client launch and lock rendering
 - [ ] Lock persistence across chunk unload/reload
-- [ ] Multiplayer sync when players enter lock areas (ChunkMapMixin packet fix applied in 1.3.0)
+- [ ] Multiplayer sync when players enter lock areas
 - [ ] Structure template save/load with locks
 - [ ] Modded block compatibility (blocks without BlockEntities)
 - [ ] Loot table injection (verify lock picks/mechanisms appear in dungeon chests)
 - [ ] Villager/wanderer trades (verify lock items in trade lists)
 - [ ] World generation (verify locked chests spawn in overworld)
-- [ ] Lock picking minigame UI
+- [ ] Lock picking minigame UI (full end-to-end)
 - [ ] Key ring container UI
 - [ ] Enchantment application on locks (7 lock-side: Shocking, Sturdy, Complexity, Silent, Auto-Pick, Reinforced, Awareness)
 - [ ] Silent enchantment suppresses rattle sound
