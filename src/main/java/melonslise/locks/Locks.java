@@ -19,6 +19,7 @@ import melonslise.locks.common.init.LocksCreativeTabs;
 import melonslise.locks.common.init.LocksDataComponents;
 import melonslise.locks.common.init.LocksFeatures;
 import melonslise.locks.common.init.LocksItems;
+import melonslise.locks.common.init.LocksLootModifiers;
 import melonslise.locks.common.init.LocksMenuTypes;
 import melonslise.locks.common.init.LocksPlacements;
 import melonslise.locks.common.init.LocksRecipeSerializers;
@@ -55,5 +56,6 @@ public final class Locks
 		LocksCreativeTabs.register(modBus);
 		LocksAttachments.register(modBus);
 		LocksConditions.register(modBus);
+		LocksLootModifiers.register(modBus);
 	}
 }

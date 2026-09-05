@@ -161,12 +161,6 @@ public final class LocksGameEvents
 		}
 	}
 
-	// Phase 6b: replaced by LocksLootModifier (GLM). LocksServerConfig.matchesLootTablePattern stays: the GLM
-	// still drives injection off exactly those config patterns.
-
-	// Phase 6b: the VillagerTradesEvent / WandererTradesEvent handlers are parked verbatim in
-	// src/unported/java/.../event/LocksTradeEvents.java.
-
 	// Single registration trigger for ALL chunk loads (disk + freshly generated). The chunk attachment
 	// (ChunkLockData.SERIALIZER) is pure chunk-local parsing that may run on an async worker thread (C2ME);
 	// moving the parsed lockables into the world-global handler is main-thread-only work, so it is deferred

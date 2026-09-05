@@ -6,20 +6,26 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import melonslise.locks.Locks;
 import melonslise.locks.common.config.LocksServerConfig;
 import melonslise.locks.common.init.LocksItems;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.npc.VillagerTrades;
 import net.minecraft.world.entity.npc.VillagerTrades.ItemListing;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.event.village.VillagerTradesEvent;
-import net.minecraftforge.event.village.WandererTradesEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.registries.ForgeRegistries;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.village.VillagerTradesEvent;
+import net.neoforged.neoforge.event.village.WandererTradesEvent;
 
-// PARKED for Phase 6b: split out of LocksForgeEvents verbatim. VillagerTrades' listing constructors and the
-// profession lookup both changed in 1.21, so the trade handlers are ported alongside the loot GLM rather than
-// with the rest of the game-bus events.
-@Mod.EventBusSubscriber(modid = Locks.ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
+/*
+ * Villager and wandering trader offers. ItemsForEmeralds and EnchantedItemForEmeralds are public in 1.21.1, so the
+ * two access transformer lines the 1.20.1 build carried for them are gone. The trade quantities are 1.7.4's (doc
+ * §73): picks stack, so the multi-pick offers stay at their restored counts.
+ *
+ * EnchantedItemForEmeralds now enchants through EnchantmentHelper.enchantItem with an empty HolderSet, i.e. from the
+ * item's tradeable pool. The Locks enchantments live in #minecraft:non_treasure (Phase 4), so the locks stay
+ * enchantable exactly as before.
+ */
+@EventBusSubscriber(modid = Locks.ID)
 public final class LocksTradeEvents
 {
 	private LocksTradeEvents() {}
@@ -30,7 +36,9 @@ public final class LocksTradeEvents
 		if(!LocksServerConfig.ENABLE_VILLAGER_TRADES.get())
 			return;
 		ResourceLocation wantedProfession = ResourceLocation.tryParse(LocksServerConfig.VILLAGER_PROFESSION.get());
-		if(wantedProfession == null || !wantedProfession.equals(ForgeRegistries.VILLAGER_PROFESSIONS.getKey(e.getType())))
+		// The static Forge registries are gone; BuiltInRegistries is the 1.21.1 equivalent lookup and the config
+		// string is still compared as an exact id, so existing locks-server.toml values keep working.
+		if(wantedProfession == null || !wantedProfession.equals(BuiltInRegistries.VILLAGER_PROFESSION.getKey(e.getType())))
 			return;
 		boolean picks = LocksServerConfig.ENABLE_VILLAGER_LOCKPICK_TRADES.get();
 		boolean mechs = LocksServerConfig.ENABLE_VILLAGER_MECHANISM_TRADES.get();
