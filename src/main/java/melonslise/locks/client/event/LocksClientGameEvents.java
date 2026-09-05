@@ -178,7 +178,7 @@ public final class LocksClientGameEvents
 		for(Lockable lkb : handler.getLoaded().values())
 		{
 			Lockable.State state = lkb.getLockState(mc.level);
-			if(state == null || !state.inRange(o) || !state.inView(ch))
+			if(state == null || !LocksClientUtil.inRange(state, o) || !LocksClientUtil.inView(state, ch))
 				continue;
 
 			double d = o.subtract(state.pos).lengthSqr();

@@ -7,8 +7,6 @@ import java.util.Observer;
 
 import melonslise.locks.common.item.LockItem;
 import melonslise.locks.common.storage.LocksLevelServices;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.nbt.CompoundTag;
@@ -22,8 +20,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.Level;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.api.distmarker.OnlyIn;
 
 public class Lockable extends Observable implements Observer
 {
@@ -56,21 +52,6 @@ public class Lockable extends Observable implements Observer
 			this.bb = bb;
 		}
 
-		@OnlyIn(Dist.CLIENT)
-		public boolean inView(Frustum ch)
-		{
-			// 1.21.1: Frustum#cubeInFrustum is private; isVisible(AABB) is the public entry point onto it.
-			return ch.isVisible(this.bb);
-		}
-
-		@OnlyIn(Dist.CLIENT)
-		public boolean inRange(Vec3 pos)
-		{
-			Minecraft mc = Minecraft.getInstance();
-			double dist = this.pos.distanceToSqr(pos);
-			double max = mc.options.renderDistance().get() * 8;
-			return dist < max * max;
-		}
 	}
 
 	public final Cuboid6i bb;

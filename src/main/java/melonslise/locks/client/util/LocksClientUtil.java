@@ -8,9 +8,12 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
 
+import melonslise.locks.common.util.Lockable;
+
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
@@ -36,6 +39,21 @@ public final class LocksClientUtil
 	public static Camera getCamera()
 	{
 		return Minecraft.getInstance().gameRenderer.getMainCamera();
+	}
+
+	// Moved off Lockable.State: common code must not reference Frustum or Minecraft (dedicated-server hazard).
+	public static boolean inView(Lockable.State state, Frustum ch)
+	{
+		// 1.21.1: Frustum#cubeInFrustum is private; isVisible(AABB) is the public entry point onto it.
+		return ch.isVisible(state.bb);
+	}
+
+	public static boolean inRange(Lockable.State state, Vec3 pos)
+	{
+		Minecraft mc = Minecraft.getInstance();
+		double dist = state.pos.distanceToSqr(pos);
+		double max = mc.options.renderDistance().get() * 8;
+		return dist < max * max;
 	}
 
 	// getFrustum is gone in 1.21.1: RenderLevelStageEvent#getFrustum hands the live frustum straight to the
