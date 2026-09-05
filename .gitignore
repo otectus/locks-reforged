@@ -4,7 +4,11 @@ build/
 
 # Runtime
 run/
+run-server/
+run-data/
 logs/
+server.out
+server.err
 
 # IDE
 .idea/
