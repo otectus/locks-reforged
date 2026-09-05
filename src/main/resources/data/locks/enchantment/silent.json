@@ -1,0 +1,23 @@
+{
+  "description": {
+    "translate": "enchantment.locks.silent"
+  },
+  "supported_items": "#locks:enchantable/locks",
+  "primary_items": "#locks:enchantable/locks",
+  "weight": 5,
+  "max_level": 1,
+  "min_cost": {
+    "base": 10,
+    "per_level_above_first": 0
+  },
+  "max_cost": {
+    "base": 40,
+    "per_level_above_first": 0
+  },
+  "anvil_cost": 2,
+  "slots": [
+    "mainhand"
+  ],
+  "exclusive_set": "#locks:exclusive_set/lock_noise",
+  "effects": {}
+}

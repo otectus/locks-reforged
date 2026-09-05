@@ -1,0 +1,23 @@
+{
+  "description": {
+    "translate": "enchantment.locks.last_catch"
+  },
+  "supported_items": "#locks:enchantable/lock_picks",
+  "primary_items": "#locks:enchantable/lock_picks",
+  "weight": 1,
+  "max_level": 1,
+  "min_cost": {
+    "base": 12,
+    "per_level_above_first": 0
+  },
+  "max_cost": {
+    "base": 62,
+    "per_level_above_first": 0
+  },
+  "anvil_cost": 8,
+  "slots": [
+    "hand"
+  ],
+  "exclusive_set": "#locks:exclusive_set/pick_catch",
+  "effects": {}
+}

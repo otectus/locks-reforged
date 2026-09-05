@@ -1,0 +1,17 @@
+{
+  "replace": false,
+  "values": [
+    "locks:attunement",
+    "locks:auto_pick",
+    "locks:awareness",
+    "locks:complexity",
+    "locks:finesse",
+    "locks:grounded",
+    "locks:last_catch",
+    "locks:quiet_hand",
+    "locks:reinforced",
+    "locks:shocking",
+    "locks:silent",
+    "locks:sturdy"
+  ]
+}

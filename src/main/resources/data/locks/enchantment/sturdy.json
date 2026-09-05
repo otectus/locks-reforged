@@ -1,0 +1,22 @@
+{
+  "description": {
+    "translate": "enchantment.locks.sturdy"
+  },
+  "supported_items": "#locks:enchantable/locks",
+  "primary_items": "#locks:enchantable/locks",
+  "weight": 2,
+  "max_level": 3,
+  "min_cost": {
+    "base": 5,
+    "per_level_above_first": 15
+  },
+  "max_cost": {
+    "base": 50,
+    "per_level_above_first": 0
+  },
+  "anvil_cost": 4,
+  "slots": [
+    "mainhand"
+  ],
+  "effects": {}
+}

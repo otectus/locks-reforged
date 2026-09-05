@@ -1,0 +1,23 @@
+{
+  "description": {
+    "translate": "enchantment.locks.shocking"
+  },
+  "supported_items": "#locks:enchantable/locks",
+  "primary_items": "#locks:enchantable/locks",
+  "weight": 5,
+  "max_level": 5,
+  "min_cost": {
+    "base": 2,
+    "per_level_above_first": 9
+  },
+  "max_cost": {
+    "base": 32,
+    "per_level_above_first": 9
+  },
+  "anvil_cost": 2,
+  "slots": [
+    "mainhand"
+  ],
+  "exclusive_set": "#locks:exclusive_set/lock_noise",
+  "effects": {}
+}
