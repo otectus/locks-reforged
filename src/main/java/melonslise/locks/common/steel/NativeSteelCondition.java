@@ -3,6 +3,7 @@ package melonslise.locks.common.steel;
 import java.util.Locale;
 
 import com.mojang.serialization.Codec;
+import com.mojang.serialization.DataResult;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 
@@ -47,8 +48,15 @@ public final class NativeSteelCondition implements ICondition
 			return this.name().toLowerCase(Locale.ROOT);
 		}
 
-		public static final Codec<Query> CODEC = Codec.STRING.xmap(
-			raw -> Query.valueOf(raw.toUpperCase(Locale.ROOT)), Query::getSerializedName);
+		// comapFlatMap, not xmap: valueOf throws, and an unknown value in a datapack has to come back as a codec
+		// error the loader can report against the offending file, not as an exception out of recipe parsing.
+		public static final Codec<Query> CODEC = Codec.STRING.comapFlatMap(raw ->
+		{
+			for(Query query : values())
+				if(query.getSerializedName().equals(raw.toLowerCase(Locale.ROOT)))
+					return DataResult.success(query);
+			return DataResult.error(() -> "Unknown locks:steel query: " + raw);
+		}, Query::getSerializedName);
 	}
 
 	// Forge's IConditionSerializer is gone: a condition now carries its own MapCodec, registered by id in
