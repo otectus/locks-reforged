@@ -18,20 +18,20 @@ import melonslise.locks.client.gui.sprite.action.MoveAction;
 import melonslise.locks.client.gui.sprite.action.WaitAction;
 import melonslise.locks.common.container.LockPickingContainer;
 import melonslise.locks.common.container.LockPickingMode;
-import melonslise.locks.common.init.LocksNetwork;
-import melonslise.locks.common.network.toserver.TryPinPacket;
+import melonslise.locks.common.network.toserver.TryPinPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.api.distmarker.OnlyIn;
-import net.minecraftforge.registries.ForgeRegistries;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.api.distmarker.OnlyIn;
+import net.neoforged.neoforge.network.PacketDistributor;
 
 @OnlyIn(Dist.CLIENT)
 public class LockPickingScreen extends AbstractContainerScreen<LockPickingContainer>
@@ -104,8 +104,8 @@ public class LockPickingScreen extends AbstractContainerScreen<LockPickingContai
 		this.leftPickPart = this.addSprite(new Sprite(new TextureInfo(0, 0, 0, 12, 160, 16)).position(0f, this.lockPick.posY).rotation(-30f, -10f, this.lockPick.posY + 13f).alpha(0f));
 	}
 
-	public static final ResourceLocation DEFAULT_LOCK_TEXTURE = new ResourceLocation(Locks.ID, "textures/gui/iron_lock.png");
-	public static final ResourceLocation DEFAULT_PICK_TEXTURE = new ResourceLocation(Locks.ID, "textures/gui/iron_lock_pick.png");
+	public static final ResourceLocation DEFAULT_LOCK_TEXTURE = Locks.id("textures/gui/iron_lock.png");
+	public static final ResourceLocation DEFAULT_PICK_TEXTURE = Locks.id("textures/gui/iron_lock_pick.png");
 
 	public static ResourceLocation getTextureFor(ItemStack stack)
 	{
@@ -114,8 +114,8 @@ public class LockPickingScreen extends AbstractContainerScreen<LockPickingContai
 
 	public static ResourceLocation getTextureFor(ItemStack stack, ResourceLocation fallback)
 	{
-		ResourceLocation key = ForgeRegistries.ITEMS.getKey(stack.getItem());
-		ResourceLocation tex = new ResourceLocation(key.getNamespace(), "textures/gui/" + key.getPath() + ".png");
+		ResourceLocation key = BuiltInRegistries.ITEM.getKey(stack.getItem());
+		ResourceLocation tex = ResourceLocation.fromNamespaceAndPath(key.getNamespace(), "textures/gui/" + key.getPath() + ".png");
 		try
 		{
 			if (Minecraft.getInstance().getResourceManager().getResource(tex).isPresent())
@@ -137,17 +137,15 @@ public class LockPickingScreen extends AbstractContainerScreen<LockPickingContai
 		return false;
 	}
 
-	@Override
-	public void render(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick)
-	{
-		this.renderBackground(guiGraphics);
-		super.render(guiGraphics, mouseX, mouseY, partialTick);
-	}
+	// The 1.20.1 render override only called renderBackground before super. AbstractContainerScreen#render
+	// does that itself now, so the override is gone rather than blurring the background twice.
 
 	@Override
 	protected void renderBg(GuiGraphics guiGraphics, float partialTick, int mouseX, int mouseY)
 	{
-		float pt = this.minecraft.getFrameTime(); // idk why, but partialTick looks laggy AF... Use getFrameTime instead!
+		// idk why, but partialTick looks laggy AF... Use the frame delta instead! (getFrameTime is gone in
+		// 1.21.1; DeltaTracker#getGameTimeDeltaPartialTick is the same number.)
+		float pt = this.minecraft.getTimer().getGameTimeDeltaPartialTick(true);
 		int cornerX = (this.width - this.imageWidth) / 2;
 		int cornerY = (this.height - this.imageHeight) / 2;
 
@@ -254,7 +252,7 @@ public class LockPickingScreen extends AbstractContainerScreen<LockPickingContai
 		if(this.pins[pin])
 			return false;
 		this.currPin = pin;
-		LocksNetwork.MAIN.sendToServer(new TryPinPacket((byte) pin));
+		PacketDistributor.sendToServer(new TryPinPayload((byte) pin));
 		return true;
 	}
 

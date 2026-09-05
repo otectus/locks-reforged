@@ -2,7 +2,6 @@ package melonslise.locks.client.event;
 
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import com.google.common.collect.Lists;
@@ -13,23 +12,27 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import melonslise.locks.Locks;
 import melonslise.locks.client.init.LocksRenderTypes;
 import melonslise.locks.client.util.LocksClientUtil;
-import melonslise.locks.common.capability.ILockableHandler;
-import melonslise.locks.common.capability.ISelection;
 import melonslise.locks.common.config.LocksServerConfig;
-import melonslise.locks.common.init.LocksCapabilities;
-import melonslise.locks.common.init.LocksItemTags;
+import melonslise.locks.common.init.LocksAttachments;
 import melonslise.locks.common.init.LocksTagHelper;
+import melonslise.locks.common.storage.LockableHandler;
+import melonslise.locks.common.storage.LocksLevelServices;
+import melonslise.locks.common.storage.Selection;
 import melonslise.locks.common.util.Lockable;
+import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
@@ -37,25 +40,25 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.enchantment.Enchantment;
-import net.minecraft.world.item.enchantment.EnchantmentHelper;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.RenderGuiOverlayEvent;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
-import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
-@Mod.EventBusSubscriber(modid = Locks.ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
-public final class LocksClientForgeEvents
+@EventBusSubscriber(modid = Locks.ID, value = Dist.CLIENT)
+public final class LocksClientGameEvents
 {
 	public static Lockable tooltipLockable;
 
@@ -64,15 +67,23 @@ public final class LocksClientForgeEvents
 	private static final Quaternionf LOCK_ROT_X = new Quaternionf();
 	private static final Quaternionf LOCK_ROT_Z = new Quaternionf();
 
-	private LocksClientForgeEvents() {}
+	private LocksClientGameEvents() {}
 
 	@SubscribeEvent
-	public static void onClientTick(TickEvent.ClientTickEvent e)
+	public static void onClientTick(ClientTickEvent.Post e)
 	{
 		Minecraft mc = Minecraft.getInstance();
-		if(e.phase != TickEvent.Phase.START || mc.level == null || mc.isPaused())
+		if(mc.level == null || mc.isPaused())
 			return;
-		mc.level.getCapability(LocksCapabilities.LOCKABLE_HANDLER).ifPresent(handler -> handler.getLoaded().values().forEach(lkb -> lkb.tick()));
+		LocksLevelServices.get(mc.level).getLoaded().values().forEach(lkb -> lkb.tick());
+	}
+
+	// The client's lockable handler hangs off the ClientLevel, so it has to go when the connection does. The
+	// server side already clears its own from LevelEvent.Unload and ServerStoppedEvent.
+	@SubscribeEvent
+	public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut e)
+	{
+		LocksLevelServices.clearAll();
 	}
 
 	@SubscribeEvent
@@ -84,8 +95,12 @@ public final class LocksClientForgeEvents
 		PoseStack mtx = e.getPoseStack();
 		MultiBufferSource.BufferSource buf = mc.renderBuffers().bufferSource();
 
-		// use mixin to avoid models disappearing  in water and when fabulous graphics are on
-		// renderLocks(mtx, buf, LocksClientUtil.getFrustum(mtx, e.getProjectionMatrix()), e.getPartialTick());
+		// 1.20.1 drove renderLocks from LevelRendererMixin rather than from here, because the mixin's injection
+		// point survived water and Fabulous graphics. That mixin has no 1.21.1 injection point left, so the locks
+		// are drawn from the event now, and the event hands over the real frustum. AFTER_TRANSLUCENT_BLOCKS is
+		// the closest equivalent of the old call site; if locks turn out to disappear underwater or under
+		// Fabulous, AFTER_PARTICLES and AFTER_LEVEL are the fallbacks. Manual QA item.
+		renderLocks(mtx, buf, e.getFrustum(), e.getPartialTick().getGameTimeDeltaPartialTick(true));
 		renderSelection(mtx, buf);
 	}
 
@@ -97,21 +112,22 @@ public final class LocksClientForgeEvents
 		return false;
 	}
 
-	@SubscribeEvent
-	public static void onRenderOverlay(RenderGuiOverlayEvent.Pre e)
+	// Registered by LocksClientModEvents directly above VanillaGuiLayers.HOTBAR, which is where the 1.20.1
+	// RenderGuiOverlayEvent.Pre(HOTBAR) handler drew. The old overlay check is now the layer ordering.
+	public static void renderLockTooltipLayer(GuiGraphics gui, DeltaTracker delta)
 	{
 		Minecraft mc = Minecraft.getInstance();
-		if(e.getOverlay() != VanillaGuiOverlay.HOTBAR.type() || tooltipLockable == null)
+		if(tooltipLockable == null || mc.level == null || mc.player == null)
 			return;
 		if(holdingPick(mc.player) && !LocksServerConfig.HIDE_HUD_TOOLTIP.get())
 		{
-			PoseStack mtx = e.getGuiGraphics().pose();
-			Vector3f vec = LocksClientUtil.worldToScreen(tooltipLockable.getLockState(mc.level).pos, e.getPartialTick());
+			PoseStack mtx = gui.pose();
+			Vector3f vec = LocksClientUtil.worldToScreen(tooltipLockable.getLockState(mc.level).pos, delta.getGameTimeDeltaPartialTick(true));
 			if (vec.z < 0f)
 			{
 				mtx.pushPose();
 				mtx.translate(vec.x, vec.y, 0f);
-				List<Component> tooltipLines = tooltipLockable.stack.getTooltipLines(mc.player, mc.options.advancedItemTooltips ? TooltipFlag.Default.ADVANCED : TooltipFlag.Default.NORMAL);
+				List<Component> tooltipLines = tooltipLockable.stack.getTooltipLines(Item.TooltipContext.of(mc.level), mc.player, mc.options.advancedItemTooltips ? TooltipFlag.Default.ADVANCED : TooltipFlag.Default.NORMAL);
 				filterEnchantmentLines(tooltipLockable.stack, tooltipLines);
 				renderHudTooltip(mtx, Lists.transform(tooltipLines, Component::getVisualOrderText), mc.font);
 				mtx.popPose();
@@ -134,10 +150,12 @@ public final class LocksClientForgeEvents
 		}
 		else
 		{
-			Map<Enchantment, Integer> enchantments = EnchantmentHelper.getEnchantments(stack);
+			// Enchantments live in a data component now and are keyed by Holder, so the display name comes off
+			// the static Enchantment.getFullname instead of an instance method.
+			ItemEnchantments enchantments = stack.getEnchantments();
 			enchantNames = new HashSet<>();
-			for(Map.Entry<Enchantment, Integer> entry : enchantments.entrySet())
-				enchantNames.add(entry.getKey().getFullname(entry.getValue()).getString());
+			for(Object2IntMap.Entry<Holder<Enchantment>> entry : enchantments.entrySet())
+				enchantNames.add(Enchantment.getFullname(entry.getKey(), entry.getIntValue()).getString());
 			cachedEnchantStack = stack;
 			cachedEnchantNames = enchantNames;
 		}
@@ -156,9 +174,7 @@ public final class LocksClientForgeEvents
 		double dMin = 0d;
 		Vec3 look = o.add(mc.player.getViewVector(pt));
 
-		ILockableHandler handler = mc.level.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
-		if(handler == null)
-			return;
+		LockableHandler handler = LocksLevelServices.get(mc.level);
 		for(Lockable lkb : handler.getLoaded().values())
 		{
 			Lockable.State state = lkb.getLockState(mc.level);
@@ -197,9 +213,7 @@ public final class LocksClientForgeEvents
 	{
 		Minecraft mc = Minecraft.getInstance();
 		Vec3 o = LocksClientUtil.getCamera().getPosition();
-		ISelection select = mc.player.getCapability(LocksCapabilities.SELECTION).orElse(null);
-		if(select == null)
-			return;
+		Selection select = mc.player.getData(LocksAttachments.SELECTION);
 		BlockPos pos = select.get();
 		if(pos == null)
 			return;
@@ -232,8 +246,7 @@ public final class LocksClientForgeEvents
 
 		mtx.pushPose();
 
-		BufferBuilder buf = Tesselator.getInstance().getBuilder();
-		buf.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+		BufferBuilder buf = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
 		LocksClientUtil.square(buf, mtx, 0f, 0f, 4f, 0.05f, 0f, 0.3f, 0.8f);
 		LocksClientUtil.line(buf, mtx, 1f, -1f, x / 3f + 0.6f, y / 2f, 2f, 0.05f, 0f, 0.3f, 0.8f);
 		LocksClientUtil.line(buf, mtx, x / 3f, y / 2f, x - 3f, y / 2f, 2f, 0.05f, 0f, 0.3f, 0.8f);
@@ -251,9 +264,12 @@ public final class LocksClientForgeEvents
 		RenderSystem.enableBlend();
 		RenderSystem.defaultBlendFunc();
 		RenderSystem.setShader(net.minecraft.client.renderer.GameRenderer::getPositionColorShader);
-		BufferUploader.drawWithShader(buf.end());
+		BufferUploader.drawWithShader(buf.buildOrThrow());
 		RenderSystem.disableBlend();
-		MultiBufferSource.BufferSource buf1 = MultiBufferSource.immediate(Tesselator.getInstance().getBuilder());
+		// MultiBufferSource.immediate wants a ByteBufferBuilder now, not the Tesselator's BufferBuilder. The
+		// shared render buffer source is the very object GuiGraphics batches into, so reuse it rather than
+		// allocating one per frame.
+		MultiBufferSource.BufferSource buf1 = Minecraft.getInstance().renderBuffers().bufferSource();
 
 		Matrix4f last = mtx.last().pose();
 		for (int a = 0; a < lines.size(); ++a)

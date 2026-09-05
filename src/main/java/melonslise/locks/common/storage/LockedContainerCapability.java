@@ -7,6 +7,7 @@ import melonslise.locks.Locks;
 import melonslise.locks.common.util.LocksUtil;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.WorldlyContainerHolder;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.EntityBlock;
 import net.neoforged.bus.api.EventPriority;
@@ -50,10 +51,10 @@ public final class LockedContainerCapability
 	{
 		// The block registry is frozen by the time this fires, so every container-carrying block -- vanilla and
 		// modded alike -- is visible here. That is wider than the 1.20.1 mixins, which only reached three vanilla
-		// block entity classes.
+		// block entity classes. WorldlyContainerHolder catches the composter, which has no block entity at all.
 		List<Block> blocks = new ArrayList<>();
 		for(Block block : BuiltInRegistries.BLOCK)
-			if(block instanceof EntityBlock)
+			if(block instanceof EntityBlock || block instanceof WorldlyContainerHolder)
 				blocks.add(block);
 		event.registerBlock(Capabilities.ItemHandler.BLOCK, PROVIDER, blocks.toArray(new Block[0]));
 	}

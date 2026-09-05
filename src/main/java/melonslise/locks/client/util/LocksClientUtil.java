@@ -12,12 +12,11 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.api.distmarker.OnlyIn;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.api.distmarker.OnlyIn;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
@@ -39,16 +38,8 @@ public final class LocksClientUtil
 		return Minecraft.getInstance().gameRenderer.getMainCamera();
 	}
 
-	public static Frustum getFrustum(PoseStack mtx, Matrix4f proj)
-	{
-		Frustum ch = Minecraft.getInstance().levelRenderer.capturedFrustum;
-		if(ch != null)
-			return ch;
-		ch = new Frustum(mtx.last().pose(), proj);
-		Vec3 pos = getCamera().getPosition();
-		ch.prepare(pos.x, pos.y, pos.z);
-		return ch;
-	}
+	// getFrustum is gone in 1.21.1: RenderLevelStageEvent#getFrustum hands the live frustum straight to the
+	// renderer, so there is nothing left to rebuild from the pose and projection matrices.
 
 	public static double distanceToLineSq(Vec3 p, Vec3 l1, Vec3 l2)
 	{
@@ -85,7 +76,7 @@ public final class LocksClientUtil
 		}
 
 		com.mojang.blaze3d.platform.Window w = mc.getWindow();
-		float sc = w.getGuiScaledHeight() / 2f / pos1.z / (float) Math.tan(Math.toRadians(mc.gameRenderer.getFov(cam, partialTicks, true) / 2f));
+		float sc = w.getGuiScaledHeight() / 2f / pos1.z / (float) Math.tan(Math.toRadians((float) mc.gameRenderer.getFov(cam, partialTicks, true) / 2f));
 		pos1.mul(-sc, -sc, 1f);
 		pos1.add(w.getGuiScaledWidth() / 2f, w.getGuiScaledHeight() / 2f, 0f);
 
@@ -96,7 +87,7 @@ public final class LocksClientUtil
 	{
 		RenderSystem.enableBlend();
 		RenderSystem.setShaderColor(1f, 1f, 1f, alpha);
-		guiGraphics.blit(texture, (int) x, (int) y, u, v, width, height, texWidth, texHeight);
+		guiGraphics.blit(texture, (int) x, (int) y, 0, (float) u, (float) v, width, height, texWidth, texHeight);
 		RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
 	}
 
@@ -106,14 +97,13 @@ public final class LocksClientUtil
 		float f = 1f / texWidth;
 		float f1 = 1f / texHeight;
 
-		BufferBuilder buf = Tesselator.getInstance().getBuilder();
 		RenderSystem.setShader(net.minecraft.client.renderer.GameRenderer::getPositionTexColorShader);
-		buf.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
-		buf.vertex(last, x, y + height, 0f).uv(u * f, (v + height) * f1).color(1f, 1f, 1f, alpha).endVertex();
-		buf.vertex(last, x + width, y + height, 0f).uv((u + width) * f, (v + height) * f1).color(1f, 1f, 1f, alpha).endVertex();
-		buf.vertex(last, x + width, y, 0f).uv((u + width) * f,  v * f1).color(1f, 1f, 1f, alpha).endVertex();
-		buf.vertex(last, x, y, 0f).uv(u * f, v * f1).color(1f, 1f, 1f, alpha).endVertex();
-		BufferUploader.drawWithShader(buf.end());
+		BufferBuilder buf = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
+		buf.addVertex(last, x, y + height, 0f).setUv(u * f, (v + height) * f1).setColor(1f, 1f, 1f, alpha);
+		buf.addVertex(last, x + width, y + height, 0f).setUv((u + width) * f, (v + height) * f1).setColor(1f, 1f, 1f, alpha);
+		buf.addVertex(last, x + width, y, 0f).setUv((u + width) * f,  v * f1).setColor(1f, 1f, 1f, alpha);
+		buf.addVertex(last, x, y, 0f).setUv(u * f, v * f1).setColor(1f, 1f, 1f, alpha);
+		BufferUploader.drawWithShader(buf.buildOrThrow());
 	}
 
 	// https://stackoverflow.com/questions/7854043/drawing-rectangle-between-two-points-with-arbitrary-width
@@ -128,29 +118,29 @@ public final class LocksClientUtil
 		pX *= width / 2f / pL;
 		pY *= width / 2f / pL;
 
-		buf.vertex(last, x1 + pX, y1 + pY, 0f).color(r, g, b, a).endVertex();
-		buf.vertex(last, x1 - pX, y1 - pY, 0f).color(r, g, b, a).endVertex();
-		buf.vertex(last, x2 - pX, y2 - pY, 0f).color(r, g, b, a).endVertex();
-		buf.vertex(last, x2 + pX, y2 + pY, 0f).color(r, g, b, a).endVertex();
+		buf.addVertex(last, x1 + pX, y1 + pY, 0f).setColor(r, g, b, a);
+		buf.addVertex(last, x1 - pX, y1 - pY, 0f).setColor(r, g, b, a);
+		buf.addVertex(last, x2 - pX, y2 - pY, 0f).setColor(r, g, b, a);
+		buf.addVertex(last, x2 + pX, y2 + pY, 0f).setColor(r, g, b, a);
 	}
 
 	public static void square(BufferBuilder buf, PoseStack mtx, float x, float y, float length, float r, float g, float b, float a)
 	{
 		Matrix4f last = mtx.last().pose();
 		length /= 2f;
-		buf.vertex(last, x - length, y - length, 0f).color(r, g, b, a).endVertex();
-		buf.vertex(last, x - length, y + length, 0f).color(r, g, b, a).endVertex();
-		buf.vertex(last, x + length, y + length, 0f).color(r, g, b, a).endVertex();
-		buf.vertex(last, x + length, y - length, 0f).color(r, g, b, a).endVertex();
+		buf.addVertex(last, x - length, y - length, 0f).setColor(r, g, b, a);
+		buf.addVertex(last, x - length, y + length, 0f).setColor(r, g, b, a);
+		buf.addVertex(last, x + length, y + length, 0f).setColor(r, g, b, a);
+		buf.addVertex(last, x + length, y - length, 0f).setColor(r, g, b, a);
 	}
 
 	public static void vGradient(BufferBuilder bld, PoseStack mtx, int x1, int y1, int x2, int y2, float r1, float g1, float b1, float a1, float r2, float g2, float b2, float a2)
 	{
 		Matrix4f last = mtx.last().pose();
-		bld.vertex(last, x2, y1, 0f).color(r1, g1, b1, a1).endVertex();
-		bld.vertex(last, x1, y1, 0f).color(r1, g1, b1, a1).endVertex();
-		bld.vertex(last, x1, y2, 0f).color(r2, g2, b2, a2).endVertex();
-		bld.vertex(last, x2, y2, 0f).color(r2, g2, b2, a2).endVertex();
+		bld.addVertex(last, x2, y1, 0f).setColor(r1, g1, b1, a1);
+		bld.addVertex(last, x1, y1, 0f).setColor(r1, g1, b1, a1);
+		bld.addVertex(last, x1, y2, 0f).setColor(r2, g2, b2, a2);
+		bld.addVertex(last, x2, y2, 0f).setColor(r2, g2, b2, a2);
 	}
 
 	public static float lerp(float start, float end, float progress)

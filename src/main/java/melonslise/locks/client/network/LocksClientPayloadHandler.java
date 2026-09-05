@@ -1,5 +1,7 @@
 package melonslise.locks.client.network;
 
+import melonslise.locks.client.gui.LockPickingScreen;
+import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 
@@ -12,8 +14,16 @@ public final class LocksClientPayloadHandler
 {
 	private LocksClientPayloadHandler() {}
 
-	// Phase 8: forward to the open LockPickingScreen (Minecraft.getInstance().screen instanceof LockPickingScreen
-	// -> handlePin(correct, reset)) once client/ moves back. The menu's own pin bookkeeping already happened in
-	// LockPickingContainer#handlePin, so only the pin animation is missing until then.
-	public static void onTryPinResult(boolean correct, boolean reset) {}
+	/*
+	 * 1.20.1 did the whole of TryPinResultPacket#handle at the menu level: it read
+	 * Minecraft.getInstance().player.containerMenu, checked the menu type and called
+	 * LockPickingContainer#handlePin, which then drove the screen. Phase 5 already does that menu half in the
+	 * common handler (LocksNetwork#handleTryPinResult, off context.player().containerMenu), and the container's
+	 * handlePin deliberately names nothing client-only, so the pin animation is all that is left for here.
+	 */
+	public static void onTryPinResult(boolean correct, boolean reset)
+	{
+		if(Minecraft.getInstance().screen instanceof LockPickingScreen screen)
+			screen.handlePin(correct, reset);
+	}
 }

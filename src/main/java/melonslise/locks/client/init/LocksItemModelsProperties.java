@@ -6,9 +6,10 @@ import melonslise.locks.common.item.LockItem;
 import net.minecraft.client.renderer.item.ClampedItemPropertyFunction;
 import net.minecraft.client.renderer.item.ItemProperties;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.api.distmarker.OnlyIn;
-import net.minecraftforge.common.capabilities.ForgeCapabilities;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.api.distmarker.OnlyIn;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.items.IItemHandler;
 
 @OnlyIn(Dist.CLIENT)
 public final class LocksItemModelsProperties
@@ -17,21 +18,20 @@ public final class LocksItemModelsProperties
 
 	public static void register()
 	{
-		ItemProperties.register(LocksItems.KEY_RING.get(), new ResourceLocation(Locks.ID, "keys"), (stack, level, entity, seed) ->
+		ItemProperties.register(LocksItems.KEY_RING.get(), Locks.id("keys"), (stack, level, entity, seed) ->
 		{
-			return stack.getCapability(ForgeCapabilities.ITEM_HANDLER)
-				.map(inv ->
-				{
-					int keys = 0;
-					for(int a = 0; a < inv.getSlots(); ++a)
-						if(!inv.getStackInSlot(a).isEmpty())
-							++keys;
-					return (float) keys / inv.getSlots();
-				})
-				.orElse(0f);
+			// Item capabilities return null rather than a LazyOptional in 1.21.1.
+			IItemHandler inv = stack.getCapability(Capabilities.ItemHandler.ITEM);
+			if(inv == null)
+				return 0f;
+			int keys = 0;
+			for(int a = 0; a < inv.getSlots(); ++a)
+				if(!inv.getStackInSlot(a).isEmpty())
+					++keys;
+			return (float) keys / inv.getSlots();
 		});
 
-		ResourceLocation id = new ResourceLocation(Locks.ID, "open");
+		ResourceLocation id = Locks.id("open");
 		ClampedItemPropertyFunction getter = (stack, level, entity, seed) -> LockItem.isOpen(stack) ? 1f : 0f;
 
 		// Register the "open" property for all data-driven locks
