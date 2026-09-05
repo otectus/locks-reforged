@@ -18,14 +18,13 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 
 import melonslise.locks.Locks;
-import melonslise.locks.common.config.LocksConfig;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.GsonHelper;
 import net.minecraft.world.item.Item;
-import net.minecraftforge.fml.loading.FMLPaths;
-import net.minecraftforge.fml.ModList;
-import net.minecraftforge.forgespi.locating.IModFile;
-import net.minecraftforge.registries.ForgeRegistries;
+import net.neoforged.fml.loading.FMLPaths;
+import net.neoforged.fml.ModList;
+import net.neoforged.neoforgespi.locating.IModFile;
+import net.minecraft.core.registries.BuiltInRegistries;
 
 public final class LockTypeRegistry
 {
@@ -105,7 +104,7 @@ public final class LockTypeRegistry
 				  .forEach(file -> {
 					  String fileName = file.getFileName().toString();
 					  String name = fileName.substring(0, fileName.length() - 5);
-					  ResourceLocation id = new ResourceLocation(Locks.ID, name);
+					  ResourceLocation id = Locks.id(name);
 					  try (InputStream is = Files.newInputStream(file);
 						   Reader reader = new InputStreamReader(is, StandardCharsets.UTF_8))
 					  {
@@ -177,7 +176,7 @@ public final class LockTypeRegistry
 				if (fileName.startsWith("_"))
 					continue; // skip example/template files
 				String name = fileName.substring(0, fileName.length() - 5);
-				ResourceLocation id = new ResourceLocation(Locks.ID, name);
+				ResourceLocation id = Locks.id(name);
 
 				try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8))
 				{
@@ -242,7 +241,7 @@ public final class LockTypeRegistry
 	{
 		LOCK_STATS = new LinkedHashMap<>(LOCK_DEFAULTS);
 		LOCKPICK_STATS = new LinkedHashMap<>(LOCKPICK_DEFAULTS);
-		LocksConfig.applyConfigStatOverrides();
+		// Phase 6: LocksConfig.applyConfigStatOverrides();
 	}
 
 	public static void applyConfigLockOverride(ResourceLocation id, int length, int enchant, int resistance, int pickWear)
@@ -279,7 +278,7 @@ public final class LockTypeRegistry
 		for (var entry : overrides.entrySet())
 		{
 			JsonObject json = entry.getValue();
-			ResourceLocation itemId = new ResourceLocation(GsonHelper.getAsString(json, "item"));
+			ResourceLocation itemId = ResourceLocation.parse(GsonHelper.getAsString(json, "item"));
 
 			LockStats base = LOCK_STATS.get(itemId);
 			if (base == null)
@@ -303,7 +302,7 @@ public final class LockTypeRegistry
 		for (var entry : overrides.entrySet())
 		{
 			JsonObject json = entry.getValue();
-			ResourceLocation itemId = new ResourceLocation(GsonHelper.getAsString(json, "item"));
+			ResourceLocation itemId = ResourceLocation.parse(GsonHelper.getAsString(json, "item"));
 
 			LockPickStats base = LOCKPICK_STATS.get(itemId);
 			if (base == null)
@@ -326,7 +325,7 @@ public final class LockTypeRegistry
 
 	public static LockStats getLockStats(Item item)
 	{
-		ResourceLocation id = ForgeRegistries.ITEMS.getKey(item);
+		ResourceLocation id = BuiltInRegistries.ITEM.getKey(item);
 		LockStats stats = LOCK_STATS.get(id);
 		if (stats == null)
 		{
@@ -338,7 +337,7 @@ public final class LockTypeRegistry
 
 	public static LockPickStats getLockPickStats(Item item)
 	{
-		ResourceLocation id = ForgeRegistries.ITEMS.getKey(item);
+		ResourceLocation id = BuiltInRegistries.ITEM.getKey(item);
 		LockPickStats stats = LOCKPICK_STATS.get(id);
 		if (stats == null)
 		{

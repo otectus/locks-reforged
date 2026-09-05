@@ -2,7 +2,7 @@ package melonslise.locks.common.worldgen;
 
 import java.util.stream.Stream;
 
-import com.mojang.serialization.Codec;
+import com.mojang.serialization.MapCodec;
 
 import melonslise.locks.Locks;
 import melonslise.locks.common.init.LocksPlacements;
@@ -14,13 +14,13 @@ import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.levelgen.placement.PlacementContext;
-import net.minecraftforge.fml.ModList;
+import net.neoforged.fml.ModList;
 import net.minecraft.world.level.levelgen.placement.PlacementModifier;
 import net.minecraft.world.level.levelgen.placement.PlacementModifierType;
 
 public class ChestPlacement extends PlacementModifier
 {
-	public static final Codec<ChestPlacement> CODEC = Codec.unit(ChestPlacement::new);
+	public static final MapCodec<ChestPlacement> CODEC = MapCodec.unit(ChestPlacement::new);
 
 	public ChestPlacement() {}
 
@@ -49,7 +49,7 @@ public class ChestPlacement extends PlacementModifier
 				if (!(be instanceof RandomizableContainerBlockEntity))
 					return false;
 				RandomizableContainerBlockEntity container = (RandomizableContainerBlockEntity) be;
-				return container.lootTable != null;
+				return container.getLootTable() != null;
 			});
 	}
 

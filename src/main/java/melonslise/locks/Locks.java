@@ -3,9 +3,17 @@ package melonslise.locks;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import net.minecraft.resources.ResourceLocation;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
+
+import melonslise.locks.common.init.LocksBlocks;
+import melonslise.locks.common.init.LocksCreativeTabs;
+import melonslise.locks.common.init.LocksFeatures;
+import melonslise.locks.common.init.LocksItems;
+import melonslise.locks.common.init.LocksPlacements;
+import melonslise.locks.common.init.LocksSoundEvents;
 
 @Mod(Locks.ID)
 public final class Locks
@@ -14,10 +22,23 @@ public final class Locks
 
 	public static final Logger LOGGER = LogManager.getLogger();
 
+	public static ResourceLocation id(String path)
+	{
+		return ResourceLocation.fromNamespaceAndPath(ID, path);
+	}
+
 	public Locks(IEventBus modBus, ModContainer container)
 	{
-		LOGGER.info("Locks Reforged NeoForge port skeleton");
-		// Phase 1: LocksBlocks.register(modBus) etc.
-		// Phase 6: container.registerConfig(...)
+		// Phase 6: container.registerConfig(Type.SERVER/COMMON/CLIENT, ...)
+
+		LocksBlocks.register(modBus);
+		LocksItems.register(modBus);
+		// Phase 4: LocksEnchantments.register(modBus)
+		LocksSoundEvents.register(modBus);
+		LocksPlacements.register(modBus);
+		LocksFeatures.register(modBus);
+		// Phase 5: LocksMenuTypes.register(modBus)
+		// Phase 3: LocksRecipeSerializers.register(modBus)
+		LocksCreativeTabs.register(modBus);
 	}
 }
