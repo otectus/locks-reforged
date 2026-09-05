@@ -1,6 +1,7 @@
 package melonslise.locks.common.event;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import melonslise.locks.Locks;
@@ -13,6 +14,7 @@ import net.minecraft.world.entity.npc.VillagerTrades.ItemListing;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.common.ModConfigSpec;
 import net.neoforged.neoforge.event.village.VillagerTradesEvent;
 import net.neoforged.neoforge.event.village.WandererTradesEvent;
 
@@ -30,19 +32,41 @@ public final class LocksTradeEvents
 {
 	private LocksTradeEvents() {}
 
+	// One-time warning so a server owner whose trade options were ignored on the first load can see why.
+	private static final AtomicBoolean UNLOADED_CONFIG_LOGGED = new AtomicBoolean(false);
+
+	/*
+	 * Reads a SERVER option, or its default when the config is not loaded yet.
+	 *
+	 * On 1.20.1 the trade events fired while the server was starting, with the config long since loaded. On 1.21.1
+	 * NeoForge posts them from VillagerTradingManager#loadTrades, which runs inside the initial datapack load in
+	 * WorldLoader#load -- before the server exists and therefore before the SERVER config is loaded. Calling get()
+	 * there throws "Cannot get config value before config is loaded" and takes the whole dedicated server down at
+	 * startup, so every read here goes through this. A /reload after startup re-posts the events with the real
+	 * values.
+	 */
+	private static <T> T cfg(ModConfigSpec.ConfigValue<T> value)
+	{
+		if(LocksServerConfig.SPEC.isLoaded())
+			return value.get();
+		if(UNLOADED_CONFIG_LOGGED.compareAndSet(false, true))
+			Locks.LOGGER.warn("Villager trades were built before the server config was loaded; using the default trade options. Run /reload to apply locks-server.toml.");
+		return value.getDefault();
+	}
+
 	@SubscribeEvent
 	public static void addVillagerTrades(VillagerTradesEvent e)
 	{
-		if(!LocksServerConfig.ENABLE_VILLAGER_TRADES.get())
+		if(!cfg(LocksServerConfig.ENABLE_VILLAGER_TRADES))
 			return;
-		ResourceLocation wantedProfession = ResourceLocation.tryParse(LocksServerConfig.VILLAGER_PROFESSION.get());
+		ResourceLocation wantedProfession = ResourceLocation.tryParse(cfg(LocksServerConfig.VILLAGER_PROFESSION));
 		// The static Forge registries are gone; BuiltInRegistries is the 1.21.1 equivalent lookup and the config
 		// string is still compared as an exact id, so existing locks-server.toml values keep working.
 		if(wantedProfession == null || !wantedProfession.equals(BuiltInRegistries.VILLAGER_PROFESSION.getKey(e.getType())))
 			return;
-		boolean picks = LocksServerConfig.ENABLE_VILLAGER_LOCKPICK_TRADES.get();
-		boolean mechs = LocksServerConfig.ENABLE_VILLAGER_MECHANISM_TRADES.get();
-		boolean locks = LocksServerConfig.ENABLE_VILLAGER_LOCK_TRADES.get();
+		boolean picks = cfg(LocksServerConfig.ENABLE_VILLAGER_LOCKPICK_TRADES);
+		boolean mechs = cfg(LocksServerConfig.ENABLE_VILLAGER_MECHANISM_TRADES);
+		boolean locks = cfg(LocksServerConfig.ENABLE_VILLAGER_LOCK_TRADES);
 		Int2ObjectMap<List<ItemListing>> levels = e.getTrades();
 		List<ItemListing> trades;
 
@@ -75,11 +99,11 @@ public final class LocksTradeEvents
 	@SubscribeEvent
 	public static void addWandererTrades(WandererTradesEvent e)
 	{
-		if(!LocksServerConfig.ENABLE_WANDERER_TRADES.get())
+		if(!cfg(LocksServerConfig.ENABLE_WANDERER_TRADES))
 			return;
-		boolean picks = LocksServerConfig.ENABLE_WANDERER_LOCKPICK_TRADES.get();
-		boolean locks = LocksServerConfig.ENABLE_WANDERER_LOCK_TRADES.get();
-		boolean mechs = LocksServerConfig.ENABLE_WANDERER_MECHANISM_TRADES.get();
+		boolean picks = cfg(LocksServerConfig.ENABLE_WANDERER_LOCKPICK_TRADES);
+		boolean locks = cfg(LocksServerConfig.ENABLE_WANDERER_LOCK_TRADES);
+		boolean mechs = cfg(LocksServerConfig.ENABLE_WANDERER_MECHANISM_TRADES);
 		List<ItemListing> generic = e.getGenericTrades();
 		List<ItemListing> rare = e.getRareTrades();
 		if(picks)
