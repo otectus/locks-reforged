@@ -8,6 +8,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 
+import melonslise.locks.common.init.LocksAttachments;
 import melonslise.locks.common.init.LocksBlocks;
 import melonslise.locks.common.init.LocksCreativeTabs;
 import melonslise.locks.common.init.LocksFeatures;
@@ -40,5 +41,6 @@ public final class Locks
 		// Phase 5: LocksMenuTypes.register(modBus)
 		// Phase 3: LocksRecipeSerializers.register(modBus)
 		LocksCreativeTabs.register(modBus);
+		LocksAttachments.register(modBus);
 	}
 }

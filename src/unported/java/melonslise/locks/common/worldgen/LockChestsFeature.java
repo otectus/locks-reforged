@@ -63,6 +63,8 @@ public class LockChestsFeature extends Feature<NoneFeatureConfiguration>
 			{
 				// Still a ProtoChunk: queue into its synchronized lock list, drained into per-chunk storage when
 				// it converts to a LevelChunk (LevelChunkMixin).
+				// Phase 6: ILockableProvider and LevelChunkMixin are gone -- write straight into the neighbour
+				// ProtoChunk's locks:lockable_storage attachment; NeoForge copies it on promotion to LevelChunk.
 				((ILockableProvider) access).getLockables().add(lkb);
 			}
 			return false;

@@ -51,6 +51,7 @@ public enum Transform
 
 	public static Transform fromDirection(Direction dir, Direction def)
 	{
-		return fromDirectionAndFace(dir, LocksUtil.faceFromDir(dir), def);
+		// Phase 6: restore LocksUtil.faceFromDir(dir) -- inlined verbatim while LocksUtil is parked.
+		return fromDirectionAndFace(dir, dir == Direction.UP ? AttachFace.CEILING : dir == Direction.DOWN ? AttachFace.FLOOR : AttachFace.WALL, def);
 	}
 }
