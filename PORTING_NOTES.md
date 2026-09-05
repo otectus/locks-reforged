@@ -145,7 +145,7 @@
 
 ### Compat
 - **Curios 9.x**: `Optional` wrapper for slot provider; `IItemHandler` for key ring via capability
-- **Carry On**: 3 mixins + plugin, compiled only when `libs/carryon-neoforge-*.jar` is present; target method names/descriptors carry 1.20.1 data (unconfirmed against Carry On 2.2.x); Carry On may hold data as entity attachment
+- **Carry On 2.2.6**: 3 mixins + plugin, compiled only when `libs/carryon-neoforge-*.jar` is present; targets confirmed against 2.2.6; runtime QA pending (NeoForge 1.21.1) — `CarryOnData` is a Player attachment, block entity persistent data travels inside `"tile"` tag
 - **Respawning Structures**: reflection-only, gated on `ModList.isLoaded`; member names unconfirmed against 4.4
 
 ---

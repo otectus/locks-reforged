@@ -74,7 +74,7 @@ docs/LOCKS_REFORGED_NEOFORGE_PORT.md — reference spec the port followed
 
 ## Key Dependencies
 - **Curios** (`curios_version` from `gradle.properties`) — optional, keyring as curio slot (compileOnly API + runtimeOnly)
-- **Carry On** — optional, compiled only when a `libs/carryon-neoforge-*.jar` is vendored; compat mixins and `locks_carryon.mixins.json` added via `processResources` placeholder
+- **Carry On** — optional, enabled by vendoring `libs/carryon-neoforge-*.jar` (git-ignored); targets confirmed against 2.2.6; runtime QA pending (compat mixins and `locks_carryon.mixins.json` added via `processResources` placeholder when jar present)
 - **Respawning Structures** — reflection-only, gated on `ModList.isLoaded`
 
 ## Porting Context

@@ -8,7 +8,7 @@
 - **Build**: `./gradlew build` produces runnable JAR
 - **Dedicated Server**: boots to `Done` with no datapack/mixin/registry errors
 - **9 Common Mixins**: all apply at runtime without MixinApplyError
-- **Carry On Compat**: mechanically ported but not runtime-verified (3 mixins + plugin, compiled only when `libs/carryon-neoforge-*.jar` is vendored)
+- **Carry On Compat**: compiles and loads against 2.2.6; injection targets confirmed against 2.2.6 classes (3 mixins + plugin compiled when `libs/carryon-neoforge-*.jar` is vendored); `CarryOnData` is a Player attachment; picked-up block entity's lock state travels inside the `"tile"` tag via `BlockEntity.saveWithId`; pickup/place round trip is manual QA (item 9 below)
 
 ### Bug Fixes During Port
 - **NativeSteelCondition.Query.CODEC**: unknown `query` values in condition JSON now yield a codec error in the datapack loader (not an exception out of recipe parsing)
@@ -23,9 +23,9 @@
 6. **Key ring model predicate**: verify item model renders in the curio slot
 7. **Pin animation end-to-end**: `TryPinResultPayload` → `LockPickingContainer#handlePin` → `LockPickingScreen#handlePin` in both itemless and item-backed modes
 8. **Selection box render type**: verify unlock-target box renders and is selectable
+9. **Carry On lock transfer**: pick up and place a locked chest with Carry On present; verify the lock survives the carry operation and both `PickupHandlerMixin` and `PlacementHandlerMixin` apply (log lines `Mixing PickupHandlerMixin ...` and `Mixing PlacementHandlerMixin ...`)
 
 ### Unverified Integrations
-- **Carry On 2.2.x Compatibility**: 3 mixins ported mechanically with target method names/descriptors from 1.20.1 Carry On 2.1.2.7. Carry On 2.2.x may have changed method signatures or hold its data as entity attachment (affects `CarriedLockTransfer` serialization path). Build succeeds only when `libs/carryon-neoforge-*.jar` is present
 - **Respawning Structures 4.4 Compat**: reflective member names unconfirmed against actual 4.4 build; a mismatch logs one warning and disables integration
 
 ### Legacy World Upgrade
