@@ -1,22 +1,18 @@
 package melonslise.locks.common.migration;
 
 import com.mojang.datafixers.DataFixer;
-import com.mojang.serialization.Dynamic;
 
 import melonslise.locks.Locks;
 import melonslise.locks.common.init.LocksAttachments;
 import melonslise.locks.common.storage.ChunkLockData;
 import melonslise.locks.common.util.Lockable;
-import net.minecraft.SharedConstants;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.datafix.DataFixers;
-import net.minecraft.util.datafix.fixes.References;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -73,7 +69,7 @@ public final class LegacyChunkMigration
 		HolderLookup.Provider provider = server.registryAccess();
 		DataFixer fixer = server.getFixerUpper() != null ? server.getFixerUpper() : DataFixers.getDataFixer();
 		int fromVersion = tag.contains(KEY_DATA_VERSION, Tag.TAG_INT) ? tag.getInt(KEY_DATA_VERSION) : 0;
-		int toVersion = SharedConstants.getCurrentVersion().getDataVersion().getVersion();
+		int toVersion = LegacyStacks.currentDataVersion();
 
 		ChunkLockData data = new ChunkLockData();
 		int migrated = 0;
@@ -100,20 +96,13 @@ public final class LegacyChunkMigration
 		Locks.LOGGER.info("Migrated {} legacy lockable(s) in chunk {} from the Forge capability format", migrated, chunk.getPos());
 	}
 
-	// Runs the embedded 1.20.1 ItemStack ({id, Count, tag:{...}}) through vanilla's item_stack data fixer, which is
-	// what componentizes it: tag.Enchantments becomes minecraft:enchantments and this mod's unknown keys
-	// (Id/Open/Length/Owner/Strength/Items) land in minecraft:custom_data, where Phase 3's LocksItemData legacy path
-	// picks them up. Returns a copy of the lockable compound with the fixed stack substituted in.
+	// Runs the embedded 1.20.1 ItemStack through vanilla's item_stack data fixer (see LegacyStacks) and returns a
+	// copy of the lockable compound with the fixed stack substituted in.
 	private static CompoundTag fixStack(DataFixer fixer, CompoundTag lockable, int fromVersion, int toVersion)
 	{
 		CompoundTag out = lockable.copy();
-		if(fromVersion <= 0 || fromVersion >= toVersion)
-			return out;
 		CompoundTag stack = lockable.getCompound(Lockable.KEY_STACK);
-		if(stack.isEmpty())
-			return out;
-		Dynamic<Tag> fixed = fixer.update(References.ITEM_STACK, new Dynamic<>(NbtOps.INSTANCE, stack), fromVersion, toVersion);
-		out.put(Lockable.KEY_STACK, fixed.getValue());
+		out.put(Lockable.KEY_STACK, LegacyStacks.fix(fixer, stack, fromVersion, toVersion));
 		return out;
 	}
 }

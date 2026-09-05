@@ -3,8 +3,13 @@ package melonslise.locks.common.util;
 import java.util.Observable;
 import java.util.Random;
 
+import melonslise.locks.common.item.LockItem;
+import melonslise.locks.common.item.LocksItemData;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.world.item.ItemStack;
 
 public class Lock extends Observable
 {
@@ -32,7 +37,18 @@ public class Lock extends Observable
 		this.locked = locked;
 	}
 
-	// Phase 3: restore Lock.from(ItemStack) once LockItem/LockingItem move to data components.
+	public static Lock from(ItemStack stack)
+	{
+		return new Lock(LocksItemData.getOrSetLockId(stack), LockItem.getOrSetLength(stack), !LocksItemData.isOpen(stack));
+	}
+
+	// The wire form deliberately carries the combo LENGTH, not the combo: the pin order is server-authoritative
+	// and the client rebuilds a dummy from the id seed. Same three fields, same order, as toBuf/fromBuf below.
+	public static final StreamCodec<FriendlyByteBuf, Lock> STREAM_CODEC = StreamCodec.composite(
+		ByteBufCodecs.INT, lock -> lock.id,
+		ByteBufCodecs.INT, lock -> lock.combo.length,
+		ByteBufCodecs.BOOL, Lock::isLocked,
+		(id, length, locked) -> new Lock(id, length, locked));
 
 	public static final String KEY_ID = "Id", KEY_LENGTH = "Length", KEY_LOCKED = "Locked", KEY_COMBO = "Combo";
 

@@ -11,9 +11,11 @@ import net.neoforged.fml.common.Mod;
 import melonslise.locks.common.init.LocksAttachments;
 import melonslise.locks.common.init.LocksBlocks;
 import melonslise.locks.common.init.LocksCreativeTabs;
+import melonslise.locks.common.init.LocksDataComponents;
 import melonslise.locks.common.init.LocksFeatures;
 import melonslise.locks.common.init.LocksItems;
 import melonslise.locks.common.init.LocksPlacements;
+import melonslise.locks.common.init.LocksRecipeSerializers;
 import melonslise.locks.common.init.LocksSoundEvents;
 
 @Mod(Locks.ID)
@@ -34,12 +36,12 @@ public final class Locks
 
 		LocksBlocks.register(modBus);
 		LocksItems.register(modBus);
-		// Phase 4: LocksEnchantments.register(modBus)
+		LocksDataComponents.register(modBus);
 		LocksSoundEvents.register(modBus);
 		LocksPlacements.register(modBus);
 		LocksFeatures.register(modBus);
 		// Phase 5: LocksMenuTypes.register(modBus)
-		// Phase 3: LocksRecipeSerializers.register(modBus)
+		LocksRecipeSerializers.register(modBus);
 		LocksCreativeTabs.register(modBus);
 		LocksAttachments.register(modBus);
 	}

@@ -5,6 +5,12 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import melonslise.locks.Locks;
+import melonslise.locks.common.item.KeyBlankItem;
+import melonslise.locks.common.item.KeyItem;
+import melonslise.locks.common.item.KeyRingItem;
+import melonslise.locks.common.item.LockItem;
+import melonslise.locks.common.item.LockPickItem;
+import melonslise.locks.common.item.MasterKeyItem;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.neoforged.bus.api.IEventBus;
@@ -26,14 +32,10 @@ public final class LocksItems
 		// never empty in a vanilla-only install; external steel mods merge into the same tags.
 		STEEL_INGOT = ITEMS.register("steel_ingot", () -> new Item(new Item.Properties())),
 		STEEL_NUGGET = ITEMS.register("steel_nugget", () -> new Item(new Item.Properties())),
-		// Phase 3 stub: KeyBlankItem extends LockingItem (data components)
-		KEY_BLANK = ITEMS.register("key_blank", () -> new Item(new Item.Properties())),
-		// Phase 3 stub: KeyItem (data components)
-		KEY = ITEMS.register("key", () -> new Item(new Item.Properties())),
-		// Phase 3 stub: MasterKeyItem (data components)
-		MASTER_KEY = ITEMS.register("master_key", () -> new Item(new Item.Properties())),
-		// Phase 3 stub: KeyRingItem (item handler capability + data components)
-		KEY_RING = ITEMS.register("key_ring", () -> new Item(new Item.Properties()));
+		KEY_BLANK = ITEMS.register("key_blank", () -> new KeyBlankItem(new Item.Properties())),
+		KEY = ITEMS.register("key", () -> new KeyItem(new Item.Properties())),
+		MASTER_KEY = ITEMS.register("master_key", () -> new MasterKeyItem(new Item.Properties())),
+		KEY_RING = ITEMS.register("key_ring", () -> new KeyRingItem(1, new Item.Properties()));
 
 	// Data-driven lock and lockpick items
 	private static final Map<ResourceLocation, DeferredItem<Item>> LOCK_ITEMS = new LinkedHashMap<>();
@@ -54,8 +56,7 @@ public final class LocksItems
 		for (var entry : LockTypeRegistry.allLockDefinitions().entrySet())
 		{
 			boolean fireRes = entry.getValue().fireResistant();
-			// Phase 3 stub: LockItem (data components)
-			DeferredItem<Item> obj = ITEMS.register(entry.getKey().getPath(), () -> new Item(fireRes ? new Item.Properties().fireResistant() : new Item.Properties()));
+			DeferredItem<Item> obj = ITEMS.register(entry.getKey().getPath(), () -> new LockItem(fireRes ? new Item.Properties().fireResistant() : new Item.Properties()));
 			LOCK_ITEMS.put(entry.getKey(), obj);
 		}
 
@@ -70,8 +71,7 @@ public final class LocksItems
 			if (pickStats.durability() > LockTypeRegistry.UNBREAKABLE_DURABILITY)
 				properties = properties.durability(pickStats.durability());
 			Item.Properties finalProperties = properties;
-			// Phase 3 stub: LockPickItem (data components + enchantments)
-			DeferredItem<Item> obj = ITEMS.register(entry.getKey().getPath(), () -> new Item(finalProperties));
+			DeferredItem<Item> obj = ITEMS.register(entry.getKey().getPath(), () -> new LockPickItem(finalProperties));
 			LOCKPICK_ITEMS.put(entry.getKey(), obj);
 		}
 

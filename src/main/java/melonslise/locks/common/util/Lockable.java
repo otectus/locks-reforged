@@ -5,6 +5,7 @@ import java.util.Iterator;
 import java.util.Observable;
 import java.util.Observer;
 
+import melonslise.locks.common.item.LockItem;
 import melonslise.locks.common.storage.LocksLevelServices;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.culling.Frustum;
@@ -12,6 +13,8 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.core.Direction;
 import net.minecraft.world.phys.AABB;
@@ -139,8 +142,22 @@ public class Lockable extends Observable implements Observer
 		return nbt.getInt(KEY_ID);
 	}
 
-	// Phase 5: these become a StreamCodec. RegistryFriendlyByteBuf is required because ItemStack#writeItem/readItem
-	// were removed in 1.21 in favour of the registry-aware stream codecs.
+	// RegistryFriendlyByteBuf is required because ItemStack#writeItem/readItem were removed in 1.21 in favour of
+	// the registry-aware stream codecs. §36: the wire form carries no lock combination -- see Lock.STREAM_CODEC.
+	private static final StreamCodec<RegistryFriendlyByteBuf, Cuboid6i> BB_STREAM_CODEC =
+		StreamCodec.of((buf, bb) -> Cuboid6i.toBuf(buf, bb), Cuboid6i::fromBuf);
+
+	private static final StreamCodec<RegistryFriendlyByteBuf, Transform> TRANSFORM_STREAM_CODEC =
+		StreamCodec.of((buf, tr) -> buf.writeEnum(tr), buf -> buf.readEnum(Transform.class));
+
+	public static final StreamCodec<RegistryFriendlyByteBuf, Lockable> STREAM_CODEC = StreamCodec.composite(
+		BB_STREAM_CODEC, lkb -> lkb.bb,
+		Lock.STREAM_CODEC, lkb -> lkb.lock,
+		TRANSFORM_STREAM_CODEC, lkb -> lkb.tr,
+		ItemStack.OPTIONAL_STREAM_CODEC, lkb -> lkb.stack,
+		ByteBufCodecs.INT, lkb -> lkb.id,
+		Lockable::new);
+
 	public static Lockable fromBuf(RegistryFriendlyByteBuf buf)
 	{
 		return new Lockable(Cuboid6i.fromBuf(buf), Lock.fromBuf(buf), buf.readEnum(Transform.class), ItemStack.OPTIONAL_STREAM_CODEC.decode(buf), buf.readInt());
@@ -160,7 +177,7 @@ public class Lockable extends Observable implements Observer
 	{
 		this.setChanged();
 		this.notifyObservers();
-		// Phase 3: LockItem.setOpen(this.stack, !this.lock.locked) once LockItem moves to data components.
+		LockItem.setOpen(this.stack, !this.lock.isLocked());
 	}
 
 	public void tick()
