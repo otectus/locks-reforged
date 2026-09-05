@@ -1,4 +1,4 @@
-package melonslise.locks.common.capability;
+package melonslise.locks.common.storage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
