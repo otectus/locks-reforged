@@ -1,0 +1,31 @@
+{
+	"type": "minecraft:crafting_shaped",
+	"neoforge:conditions":
+	[
+		{
+			"type": "locks:steel",
+			"query": "steel_available"
+		}
+	],
+	"pattern":
+	[
+		" S ",
+		"SLS",
+		"SSS"
+	],
+	"key":
+	{
+		"S":
+		{
+			"tag": "c:ingots/steel"
+		},
+		"L":
+		{
+			"item": "locks:steel_lock_mechanism"
+		}
+	},
+	"result":
+	{
+		"id": "locks:steel_lock"
+	}
+}

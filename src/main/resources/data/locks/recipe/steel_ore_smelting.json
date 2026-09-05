@@ -1,0 +1,20 @@
+{
+	"type": "minecraft:smelting",
+	"neoforge:conditions":
+	[
+		{
+			"type": "locks:steel",
+			"query": "native_ingot"
+		}
+	],
+	"ingredient":
+	{
+		"tag": "c:ores/steel"
+	},
+	"result":
+	{
+		"id": "locks:steel_ingot"
+	},
+	"experience": 0.7,
+	"cookingtime": 200
+}

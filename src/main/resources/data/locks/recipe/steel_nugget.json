@@ -1,0 +1,21 @@
+{
+	"type": "minecraft:crafting_shapeless",
+	"neoforge:conditions":
+	[
+		{
+			"type": "locks:steel",
+			"query": "native_nugget"
+		}
+	],
+	"ingredients":
+	[
+		{
+			"tag": "c:ingots/steel"
+		}
+	],
+	"result":
+	{
+		"id": "locks:steel_nugget",
+		"count": 9
+	}
+}

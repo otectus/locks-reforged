@@ -1,0 +1,27 @@
+{
+	"type": "minecraft:crafting_shaped",
+	"neoforge:conditions":
+	[
+		{
+			"type": "locks:steel",
+			"query": "native_ingot"
+		}
+	],
+	"pattern":
+	[
+		"NNN",
+		"NNN",
+		"NNN"
+	],
+	"key":
+	{
+		"N":
+		{
+			"tag": "c:nuggets/steel"
+		}
+	},
+	"result":
+	{
+		"id": "locks:steel_ingot"
+	}
+}
