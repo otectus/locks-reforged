@@ -30,12 +30,9 @@ neoForge {
 
     // Mojang official names only; no Parchment.
 
-    // Phase 7: the access transformer is parked at src/unported/resources/accesstransformer.cfg.
-    // ModDevGradle fails createMinecraftArtifacts outright when the file it is pointed at does not
-    // exist, so this stays commented out until Phase 7 restores it to src/main/resources/META-INF/.
-    // accessTransformers {
-    //     from('src/main/resources/META-INF/accesstransformer.cfg')
-    // }
+    accessTransformers {
+        from('src/main/resources/META-INF/accesstransformer.cfg')
+    }
 
     runs {
         client {

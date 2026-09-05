@@ -50,8 +50,8 @@ public final class LocksSync
 	/*
 	 * Drops the cached block capabilities of every position a lockable covers, so anything holding a
 	 * BlockCapabilityCache over a locked container (hoppers, pipes) re-queries after the lock changes. Feeds the
-	 * Phase 7 locked-container provider; harmless before it exists (Level#invalidateCapabilities is a no-op on
-	 * the client). Volume is bounded by the max lockable volume, so this is a handful of positions at most.
+	 * LockedContainerCapability provider, whose answer flips with the lock state. Volume is bounded by the max
+	 * lockable volume, so this is a handful of positions at most.
 	 */
 	public static void invalidateCapabilities(Level world, Cuboid6i bb)
 	{

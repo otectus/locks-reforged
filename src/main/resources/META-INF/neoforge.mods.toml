@@ -16,11 +16,9 @@ Locks is a small, but unique Minecraft mod that introduces flexible and universa
 '''
 
 # NeoForge reads the mixin configs from here, not from a MixinConfigs manifest attribute.
-# Phase 7 restores locks.mixins.json (currently parked under src/unported/resources).
 [[mixins]]
 config="locks.mixins.json"
 
-# Phase 7 restores accesstransformer.cfg (currently parked under src/unported/resources).
 [[accessTransformers]]
 file="META-INF/accesstransformer.cfg"
 

@@ -6,15 +6,17 @@ import java.util.List;
 import javax.annotation.Nullable;
 
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import melonslise.locks.Locks;
-import melonslise.locks.common.capability.ILockableHandler;
 import melonslise.locks.common.config.LocksConfig;
-import melonslise.locks.common.init.LocksCapabilities;
+import melonslise.locks.common.migration.LegacyStacks;
+import melonslise.locks.common.storage.LockableHandler;
+import melonslise.locks.common.storage.LocksLevelServices;
 import melonslise.locks.common.util.Cuboid6i;
 import melonslise.locks.common.util.Lock;
 import melonslise.locks.common.util.Lockable;
@@ -25,6 +27,8 @@ import melonslise.locks.common.util.Transform;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderGetter;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.Vec3i;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -34,24 +38,47 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ServerLevelAccessor;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Mirror;
-import net.minecraft.world.level.block.Rotation;
-import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 
+/**
+ * Carries lockables through structure save/load/place (doc 93).
+ *
+ * The 1.20.1 version kept a single decoded list and read/wrote it directly, which no longer works: an ItemStack
+ * cannot be encoded or parsed without a HolderLookup.Provider, and only two of the four hooks have access to one.
+ * So the list is captured decoded where a provider exists (fillFromWorld, which gets it off the level) and kept
+ * raw where none does (load, which is handed only a HolderGetter of Block); placeInWorld decodes the raw form
+ * lazily against the placement level's registries.
+ */
 @Mixin(StructureTemplate.class)
 public class StructureTemplateMixin
 {
-	private final List<LockableInfo> lockableInfos = new ArrayList<>();
+	@Unique
+	private final List<LockableInfo> locks$lockableInfos = new ArrayList<>();
+
+	// Registries captured at capture time, so save() -- which has no provider of its own -- can still encode the
+	// stacks it was handed.
+	@Unique
+	@Nullable
+	private RegistryAccess locks$registries;
+
+	// Undecoded "Lockables" list from the last load(), if any. Held raw because load() has no provider.
+	@Unique
+	@Nullable
+	private ListTag locks$rawLockables;
+
+	@Unique
+	private static final String locks$KEY_LOCKABLES = "Lockables";
 
 	@Inject(at = @At("HEAD"), method = "fillFromWorld")
 	private void fillFromWorld(Level world, BlockPos start, Vec3i size, boolean takeEntities, @Nullable Block toIgnore, CallbackInfo ci)
 	{
 		if (size.getX() >= 1 && size.getY() >= 1 && size.getZ() >= 1)
 		{
-			this.lockableInfos.clear();
-			ILockableHandler handler = world.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
+			this.locks$lockableInfos.clear();
+			this.locks$rawLockables = null;
+			this.locks$registries = world.registryAccess();
+			LockableHandler handler = LocksLevelServices.getExisting(world);
 			if(handler == null)
 				return;
 			Cuboid6i bb = new Cuboid6i(start, start.offset(size.getX() - 1, size.getY() - 1, size.getZ() - 1));
@@ -64,12 +91,13 @@ public class StructureTemplateMixin
 				if(!lkb.bb.intersects(bb))
 					continue;
 				Cuboid6i newBB = bb.intersection(lkb.bb).offset(-start.getX(), -start.getY(), -start.getZ());
-				this.lockableInfos.add(new LockableInfo(newBB, lkb.lock, lkb.tr, lkb.stack, lkb.id));
+				this.locks$lockableInfos.add(new LockableInfo(newBB, lkb.lock, lkb.tr, lkb.stack, lkb.id));
 			}
 		}
 	}
 
-	// Second return
+	// Second return: ordinal 0 is the early "return false" on an empty palette, ordinal 1 the success path right
+	// after addEntitiesToWorld, ordinal 2 the size/content bail-out.
 	@Inject(at = @At(value = "RETURN", ordinal = 1), method = "placeInWorld")
 	private void placeInWorld(ServerLevelAccessor world, BlockPos start, BlockPos size, StructurePlaceSettings settings, RandomSource rng, int i, CallbackInfoReturnable<Boolean> cir)
 	{
@@ -83,50 +111,92 @@ public class StructureTemplateMixin
 			Locks.LOGGER.warn(world + "#getLevel threw an error! Skipping lockable placement for this template ");
 			return;
 		}
-		ILockableHandler handler = level.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
-		if(handler == null)
+		List<LockableInfo> infos = this.locks$decode(level.registryAccess());
+		if(infos.isEmpty())
 			return;
+		LockableHandler handler = LocksLevelServices.get(level);
 		// Build the lockables now (so RNG consumption and transforms keep their exact timing), then defer
 		// only the handler mutation + packet sync. Without C2ME this runs inline on the server thread and
 		// behavior is unchanged; under C2ME it is deferred to the main thread to keep the handler map safe.
 		List<Lockable> built = new ArrayList<>();
-		for(LockableInfo lkb : this.lockableInfos)
+		for(LockableInfo lkb : infos)
 		{
 			BlockPos pos1 = LocksUtil.transform(lkb.bb.x1, lkb.bb.y1, lkb.bb.z1, settings);
 			BlockPos pos2 = LocksUtil.transform(lkb.bb.x2, lkb.bb.y2, lkb.bb.z2, settings);
 			Cuboid6i bb = new Cuboid6i(pos1.getX() + start.getX(), pos1.getY() + start.getY(), pos1.getZ() + start.getZ(), pos2.getX() + start.getX(), pos2.getY() + start.getY(), pos2.getZ() + start.getZ());
-			ItemStack stack = LocksConfig.RANDOMIZE_LOADED_LOCKS.get() ? LocksConfig.getRandomLock(rng) : lkb.stack;
+			ItemStack stack = LocksConfig.RANDOMIZE_LOADED_LOCKS.get() ? LocksConfig.getRandomLock(rng, level.registryAccess()) : lkb.stack;
 			Lock lock = LocksConfig.RANDOMIZE_LOADED_LOCKS.get() ? Lock.from(stack) : lkb.lock;
 			Transform tr = Transform.fromDirectionAndFace(settings.getRotation().rotate(settings.getMirror().getRotation(lkb.tr.dir).rotate(lkb.tr.dir)), lkb.tr.face, Direction.NORTH);
 			built.add(new Lockable(bb, lock, tr, stack, level));
 		}
 		if(built.isEmpty())
 			return;
-		ILockableHandler handlerFinal = handler;
 		LocksThreadUtil.runOnServerThread(level.getServer(), () ->
 		{
 			for(Lockable lkb : built)
-				handlerFinal.add(lkb);
+				handler.add(lkb);
 		});
 	}
-
-	private static final String KEY_LOCKABLES = "Lockables";
 
 	@Inject(at = @At("HEAD"), method = "save")
 	private void save(CompoundTag nbt, CallbackInfoReturnable<CompoundTag> cir)
 	{
+		// A template that was loaded rather than captured has no decoded list and no registries; write its list
+		// back verbatim so a load/save round trip does not drop the locks.
+		if(this.locks$lockableInfos.isEmpty() && this.locks$rawLockables != null)
+		{
+			nbt.put(locks$KEY_LOCKABLES, this.locks$rawLockables.copy());
+			return;
+		}
+		if(this.locks$registries == null)
+			return;
 		ListTag list = new ListTag();
-		for(LockableInfo lkb : this.lockableInfos)
-			list.add(LockableInfo.toNbt(lkb));
-		nbt.put(KEY_LOCKABLES, list);
+		for(LockableInfo lkb : this.locks$lockableInfos)
+			list.add(LockableInfo.toNbt(this.locks$registries, lkb));
+		nbt.put(locks$KEY_LOCKABLES, list);
 	}
 
 	@Inject(at = @At("HEAD"), method = "load")
 	private void read(HolderGetter<Block> blockGetter, CompoundTag nbt, CallbackInfo ci)
 	{
-		this.lockableInfos.clear();
-		ListTag list = nbt.getList(KEY_LOCKABLES, Tag.TAG_COMPOUND);
-		for(int a = 0, b = list.size(); a < b; ++a)
-			this.lockableInfos.add(LockableInfo.fromNbt(list.getCompound(a)));
+		this.locks$lockableInfos.clear();
+		this.locks$registries = null;
+		ListTag list = nbt.getList(locks$KEY_LOCKABLES, Tag.TAG_COMPOUND);
+		this.locks$rawLockables = list.isEmpty() ? null : list;
+	}
+
+	// Decodes whatever the template is holding. Entries written by 1.20.1 carry no Version tag and still hold an
+	// ItemStack in the old {id, Count, tag} shape, so those go through the vanilla item_stack data fixer first,
+	// exactly as LegacyChunkMigration does for chunk storage.
+	@Unique
+	private List<LockableInfo> locks$decode(HolderLookup.Provider provider)
+	{
+		if(this.locks$rawLockables == null)
+			return this.locks$lockableInfos;
+		List<LockableInfo> out = new ArrayList<>();
+		for(int a = 0, b = this.locks$rawLockables.size(); a < b; ++a)
+		{
+			CompoundTag entry = this.locks$rawLockables.getCompound(a);
+			try
+			{
+				// One bad entry must never abort the whole placement.
+				out.add(LockableInfo.fromNbt(provider, locks$fixStack(entry)));
+			}
+			catch(Exception e)
+			{
+				Locks.LOGGER.warn("Skipping unreadable lockable in structure template: {}", e.toString());
+			}
+		}
+		return out;
+	}
+
+	@Unique
+	private static CompoundTag locks$fixStack(CompoundTag lockable)
+	{
+		if(lockable.contains(Lockable.KEY_VERSION, Tag.TAG_INT))
+			return lockable;
+		CompoundTag out = lockable.copy();
+		out.put(Lockable.KEY_STACK, LegacyStacks.fix(lockable.getCompound(Lockable.KEY_STACK)));
+		return out;
 	}
 }

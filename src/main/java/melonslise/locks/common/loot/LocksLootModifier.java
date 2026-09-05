@@ -57,8 +57,11 @@ public class LocksLootModifier extends LootModifier
 		if(table == LootTable.EMPTY)
 			return generatedLoot;
 		// The LootContext overload reuses this roll's params, random source and luck rather than starting a fresh
-		// one, so the injected pools roll under the same conditions as the table they are joining.
-		table.getRandomItemsRaw(context, generatedLoot::add);
+		// one, so the injected pools roll under the same conditions as the table they are joining. The stack
+		// splitter is what LootTable#getRandomItems does around its own raw roll -- and what neoforge:add_table
+		// does -- so an oversized inject stack is split into stack-sized pieces exactly as the 1.20.1 addPool
+		// path did, instead of landing in the drops as one illegal stack.
+		table.getRandomItemsRaw(context, LootTable.createStackSplitter(context.getLevel(), generatedLoot::add));
 		return generatedLoot;
 	}
 

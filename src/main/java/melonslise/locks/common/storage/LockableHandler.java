@@ -310,7 +310,7 @@ public class LockableHandler implements Observer
 	}
 
 	// Server-side client sync. Every one of these also drops the cached block capabilities over the lockable, so the
-	// Phase 7 locked-container provider is re-queried after a lock appears, vanishes or changes state.
+	// LockedContainerCapability provider is re-queried after a lock appears, vanishes or changes state.
 	private void syncAdd(Lockable lkb)
 	{
 		if(!(this.world instanceof ServerLevel serverWorld))

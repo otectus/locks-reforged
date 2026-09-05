@@ -1,29 +1,21 @@
 {
 	"required": true,
 	"package": "melonslise.locks.mixin",
-	"compatibilityLevel": "JAVA_17",
-	"refmap": "locks.refmap.json",
+	"compatibilityLevel": "JAVA_21",
 	"mixins":
 	[
-		"AbstractFurnaceBlockEntityMixin",
-		"BaseContainerBlockEntityMixin",
-		"ChestBlockEntityMixin",
 		"ChestBlockMixin",
-		"ChunkMapMixin",
 		"DoorBlockMixin",
 		"ExplosionDamageCalculatorMixin",
 		"HopperBlockEntityMixin",
-		"LevelChunkMixin",
 		"LevelMixin",
 		"PistonBlockMixin",
 		"PistonStructureResolverMixin",
-		"ProtoChunkMixin",
 		"ServerLevelMixin",
 		"StructureTemplateMixin"
 	],
 	"client":
 	[
-		"client.LevelRendererMixin"
 	],
 	"injectors":
 	{
