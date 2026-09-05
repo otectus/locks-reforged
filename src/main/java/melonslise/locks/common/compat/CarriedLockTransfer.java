@@ -28,9 +28,9 @@ import net.minecraft.world.level.block.entity.BlockEntity;
  * {@link LockableHandler#add(Lockable)} which already fan out across every affected chunk, mark them
  * unsaved, and sync clients.
  *
- * <p>UNVERIFIED against Carry On 2.2.6 NeoForge: 2.2.x may store its carry data as an entity attachment
- * rather than in the carried {@code "tile"} NBT, in which case the {@code getPersistentData} round trip
- * below needs revisiting. Confirm when libs/carryon-neoforge-1.21.1-*.jar is vendored.
+ * <p>Verified against Carry On 2.2.6 (NeoForge 1.21.1): {@code CarryOnData} is a {@link net.minecraft.world.entity.player.Player}
+ * attachment, and the block entity's persistent data travels inside the carried {@code "tile"} tag Carry On
+ * saves via {@code BlockEntity#saveWithId}, so the round trip below holds.
  */
 public final class CarriedLockTransfer
 {

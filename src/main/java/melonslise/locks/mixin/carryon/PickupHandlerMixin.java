@@ -28,7 +28,6 @@ import net.minecraft.world.level.block.state.BlockState;
 @Mixin(targets = "tschipp.carryon.common.carry.PickupHandler", remap = false)
 public class PickupHandlerMixin
 {
-	// UNVERIFIED against Carry On 2.2.6 NeoForge: confirm method names/descriptors when libs/ jar is vendored.
 	@Inject(method = "tryPickUpBlock", at = @At("HEAD"), cancellable = true, remap = false)
 	private static void locks$onTryPickUpBlock(ServerPlayer player, BlockPos pos, Level level, BiFunction<BlockState, BlockPos, Boolean> pickupCallback, CallbackInfoReturnable<Boolean> cir)
 	{
@@ -73,7 +72,6 @@ public class PickupHandlerMixin
 			CarryOnCompat.markAuthorizedPickup(pos);
 	}
 
-	// UNVERIFIED against Carry On 2.2.6 NeoForge: confirm method names/descriptors when libs/ jar is vendored.
 	@Inject(method = "tryPickUpBlock", at = @At("RETURN"), remap = false)
 	private static void locks$clearPickupMarker(ServerPlayer player, BlockPos pos, Level level, BiFunction<BlockState, BlockPos, Boolean> pickupCallback, CallbackInfoReturnable<Boolean> cir)
 	{
