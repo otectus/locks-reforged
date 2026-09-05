@@ -5,32 +5,28 @@ import java.util.List;
 import java.util.OptionalInt;
 import java.util.Optional;
 
-import com.google.gson.Gson;
-import com.google.gson.JsonElement;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import melonslise.locks.Locks;
-import melonslise.locks.common.capability.ILockableHandler;
-import melonslise.locks.common.capability.ILockableStorage;
-import melonslise.locks.common.capability.ISelection;
-import melonslise.locks.common.compat.CarryOnCompat;
-import melonslise.locks.common.compat.CuriosHelper;
 import melonslise.locks.common.init.LocksEnchantments;
 import melonslise.locks.common.config.LocksClientConfig;
 import melonslise.locks.common.config.LocksServerConfig;
 import melonslise.locks.common.container.KeyRingContainer;
 import melonslise.locks.common.container.LockPickingContainer;
 import melonslise.locks.common.container.LockPickingMode;
-import melonslise.locks.common.init.LocksCapabilities;
-import melonslise.locks.common.init.LocksItemTags;
 import melonslise.locks.common.init.LocksItems;
-import melonslise.locks.common.init.LocksNetwork;
-import melonslise.locks.common.network.toclient.AddLockableToChunkPacket;
+import melonslise.locks.common.network.LocksSync;
+import melonslise.locks.common.network.toclient.AddLockableToChunkPayload;
 import melonslise.locks.common.init.LocksTagHelper;
 import melonslise.locks.common.init.LockStatsReloadListener;
 import melonslise.locks.common.init.LocksSoundEvents;
 import melonslise.locks.common.steel.NativeSteelPolicy;
 import melonslise.locks.common.steel.NativeSteelState;
 import melonslise.locks.common.steel.SteelMaterialMode;
+import melonslise.locks.common.storage.ChunkLockData;
+import melonslise.locks.common.storage.LockableHandler;
+import melonslise.locks.common.storage.LocksLevelServices;
+import melonslise.locks.common.storage.Selection;
+import melonslise.locks.common.init.LocksAttachments;
 import melonslise.locks.common.item.KeyRingItem;
 import melonslise.locks.common.item.LockItem;
 import melonslise.locks.common.item.LockPickItem;
@@ -41,89 +37,59 @@ import melonslise.locks.common.util.LocksUtil;
 import melonslise.locks.common.util.PassiveLockPolicy;
 import melonslise.locks.common.util.LootValueCalculator;
 import melonslise.locks.common.util.ShockingHelper;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.packs.resources.Resource;
-import net.minecraft.server.packs.resources.ResourceManager;
-import net.minecraft.util.GsonHelper;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
-import net.minecraft.world.item.enchantment.EnchantmentHelper;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.entity.npc.VillagerTrades;
-import net.minecraft.world.entity.npc.VillagerTrades.ItemListing;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.storage.loot.LootPool;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
-import net.minecraftforge.common.capabilities.ForgeCapabilities;
-import net.minecraftforge.event.AddReloadListenerEvent;
-import net.minecraftforge.event.AttachCapabilitiesEvent;
-import net.minecraftforge.event.LootTableLoadEvent;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.event.TickEvent.Phase;
-import net.minecraftforge.event.entity.player.PlayerEvent;
-import net.minecraftforge.event.entity.player.PlayerInteractEvent;
-import net.minecraftforge.network.PacketDistributor;
-import net.minecraftforge.event.village.VillagerTradesEvent;
-import net.minecraftforge.event.village.WandererTradesEvent;
-import net.minecraftforge.event.level.BlockEvent;
-import net.minecraftforge.event.level.ChunkEvent;
-import net.minecraftforge.event.level.LevelEvent;
-import net.minecraftforge.event.TagsUpdatedEvent;
-import net.minecraftforge.event.server.ServerStoppedEvent;
-import net.minecraftforge.eventbus.api.Event;
-import net.minecraftforge.eventbus.api.EventPriority;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.items.IItemHandler;
-import net.minecraftforge.network.NetworkHooks;
-import net.minecraftforge.registries.ForgeRegistries;
-import net.minecraftforge.server.ServerLifecycleHooks;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.common.util.TriState;
+import net.neoforged.neoforge.event.AddReloadListenerEvent;
+import net.neoforged.neoforge.event.TagsUpdatedEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.level.ChunkEvent;
+import net.neoforged.neoforge.event.level.ChunkWatchEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.items.IItemHandler;
 
-@Mod.EventBusSubscriber(modid = Locks.ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
-public final class LocksForgeEvents
+/*
+ * Game-bus handlers. Renamed from LocksForgeEvents; @EventBusSubscriber routes to the game bus on its own now, so
+ * the deprecated bus= attribute is gone.
+ *
+ * The three AttachCapabilitiesEvent handlers are gone with the capabilities they attached (chunk/level/player state
+ * is a data attachment or a level service now), and the LootTableLoadEvent injector is replaced by a GLM.
+ */
+@EventBusSubscriber(modid = Locks.ID)
+public final class LocksGameEvents
 {
 	public static final Component LOCKED_MESSAGE = Component.translatable(Locks.ID + ".status.locked");
 	public static final Component KEY_BLANK_PAIRING_MESSAGE = Component.translatable(Locks.ID + ".status.key_blank_pairing");
 
-	private LocksForgeEvents() {}
+	private LocksGameEvents() {}
 
 	// Server-side menu open, shared by the physical-pick and itemless entry points. The mode is decided
 	// here, once, and shipped to the client purely so the screen renders the right tool; the client never
 	// gets to tell the server which mode it is playing.
 	private static void openPicking(Player player, Lockable lkb, LockPickingMode mode)
 	{
-		NetworkHooks.openScreen((ServerPlayer) player,
-			new LockPickingContainer.Provider(InteractionHand.MAIN_HAND, mode, lkb),
-			new LockPickingContainer.Writer(InteractionHand.MAIN_HAND, mode, lkb));
-	}
-
-	@SubscribeEvent
-	public static void attachCapabilitiesToWorld(AttachCapabilitiesEvent<Level> e)
-	{
-		LocksCapabilities.attachToWorld(e);
-	}
-
-	@SubscribeEvent
-	public static void attachCapabilitiesToChunk(AttachCapabilitiesEvent<LevelChunk> e)
-	{
-		LocksCapabilities.attachToChunk(e);
-	}
-
-	@SubscribeEvent
-	public static void attachCapabilitiesToEntity(AttachCapabilitiesEvent<Entity> e)
-	{
-		LocksCapabilities.attachToEntity(e);
+		LockPickingContainer.open((ServerPlayer) player, lkb, mode, InteractionHand.MAIN_HAND);
 	}
 
 	@SubscribeEvent
@@ -139,15 +105,25 @@ public final class LocksForgeEvents
 		{
 			// Resolve the persisted lockable id counter on the main thread before any chunk/structure
 			// generation can allocate ids off-thread (C2ME), keeping ids unique across server restarts.
-			level.getCapability(LocksCapabilities.LOCKABLE_HANDLER).ifPresent(ILockableHandler::initIds);
+			LocksLevelServices.get(level).initIds();
 			if (level.dimension() == Level.OVERWORLD)
 				LootValueCalculator.precomputeAll(level.getServer());
 		}
 	}
 
+	// The handler lives in a side table keyed on the Level now, not on the Level itself, so an unloaded level's
+	// handler has to be dropped explicitly or it keeps the level's lockables (and their chunks) reachable.
+	@SubscribeEvent
+	public static void onLevelUnload(LevelEvent.Unload e)
+	{
+		if (e.getLevel() instanceof Level level)
+			LocksLevelServices.clear(level);
+	}
+
 	@SubscribeEvent
 	public static void onServerStopped(ServerStoppedEvent e)
 	{
+		LocksLevelServices.clearAll();
 		LootValueCalculator.clearCache();
 		// Drop the steel snapshot so a stale state never leaks into the next world/server session.
 		NativeSteelPolicy.clear();
@@ -185,109 +161,20 @@ public final class LocksForgeEvents
 		}
 	}
 
-	private static final Gson LOOT_GSON = net.minecraft.world.level.storage.loot.Deserializers.createLootTableSerializer().create();
+	// Phase 6b: replaced by LocksLootModifier (GLM). LocksServerConfig.matchesLootTablePattern stays: the GLM
+	// still drives injection off exactly those config patterns.
 
-	@SubscribeEvent
-	public static void onLootTableLoad(LootTableLoadEvent e)
-	{
-		ResourceLocation name = e.getName();
-		if(!LocksServerConfig.matchesLootTablePattern(name))
-			return;
-		ResourceLocation injectLoc = new ResourceLocation(Locks.ID, "loot_tables/inject/" + name.getPath() + ".json");
-		net.minecraft.server.MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
-		if(server == null)
-			return;
-		ResourceManager manager = server.getResourceManager();
-		Optional<Resource> resource = manager.getResource(injectLoc);
-		if(resource.isEmpty())
-			return;
-		try(java.io.Reader reader = resource.get().openAsReader())
-		{
-			JsonElement json = GsonHelper.fromJson(LOOT_GSON, reader, JsonElement.class);
-			if(json.isJsonObject() && json.getAsJsonObject().has("pools"))
-			{
-				for(JsonElement poolJson : json.getAsJsonObject().getAsJsonArray("pools"))
-				{
-					LootPool pool = LOOT_GSON.fromJson(poolJson, LootPool.class);
-					e.getTable().addPool(pool);
-				}
-			}
-		}
-		catch(Exception ex)
-		{
-			Locks.LOGGER.error("Failed to inject loot table {}", injectLoc, ex);
-		}
-	}
+	// Phase 6b: the VillagerTradesEvent / WandererTradesEvent handlers are parked verbatim in
+	// src/unported/java/.../event/LocksTradeEvents.java.
 
-	@SubscribeEvent
-	public static void addVillagerTrades(VillagerTradesEvent e)
-	{
-		if(!LocksServerConfig.ENABLE_VILLAGER_TRADES.get())
-			return;
-		ResourceLocation wantedProfession = ResourceLocation.tryParse(LocksServerConfig.VILLAGER_PROFESSION.get());
-		if(wantedProfession == null || !wantedProfession.equals(ForgeRegistries.VILLAGER_PROFESSIONS.getKey(e.getType())))
-			return;
-		boolean picks = LocksServerConfig.ENABLE_VILLAGER_LOCKPICK_TRADES.get();
-		boolean mechs = LocksServerConfig.ENABLE_VILLAGER_MECHANISM_TRADES.get();
-		boolean locks = LocksServerConfig.ENABLE_VILLAGER_LOCK_TRADES.get();
-		Int2ObjectMap<List<ItemListing>> levels = e.getTrades();
-		List<ItemListing> trades;
-
-		trades = levels.get(1);
-		if(picks) trades.add(new VillagerTrades.ItemsForEmeralds(new ItemStack(LocksItems.WOOD_LOCK_PICK.get()), 1, 2, 16, 2, 0.05f));
-		if(mechs) trades.add(new VillagerTrades.ItemsForEmeralds(new ItemStack(LocksItems.WOOD_LOCK_MECHANISM.get()), 2, 1, 12, 1, 0.2f));
-		if(locks) trades.add(new VillagerTrades.ItemsForEmeralds(new ItemStack(LocksItems.WOOD_LOCK.get()), 3, 1, 12, 2, 0.2f));
-
-		trades = levels.get(2);
-		if(picks) trades.add(new VillagerTrades.ItemsForEmeralds(new ItemStack(LocksItems.IRON_LOCK_PICK.get()), 2, 2, 16, 5, 0.05f));
-		if(locks) trades.add(new VillagerTrades.ItemsForEmeralds(new ItemStack(LocksItems.COPPER_LOCK.get()), 4, 1, 12, 5, 0.2f));
-
-		trades = levels.get(3);
-		if(picks) trades.add(new VillagerTrades.ItemsForEmeralds(new ItemStack(LocksItems.GOLD_LOCK_PICK.get()), 6, 2, 12, 20, 0.05f));
-		if(mechs) trades.add(new VillagerTrades.ItemsForEmeralds(new ItemStack(LocksItems.IRON_LOCK_MECHANISM.get()), 5, 1, 8, 10, 0.2f));
-		if(locks) trades.add(new VillagerTrades.ItemsForEmeralds(new ItemStack(LocksItems.IRON_LOCK.get()), 6, 1, 8, 10, 0.2f));
-
-		trades = levels.get(4);
-		if(picks) trades.add(new VillagerTrades.ItemsForEmeralds(new ItemStack(LocksItems.STEEL_LOCK_PICK.get()), 4, 2, 16, 20, 0.05f));
-
-		trades = levels.get(5);
-		if(picks)
-		{
-			trades.add(new VillagerTrades.ItemsForEmeralds(new ItemStack(LocksItems.DIAMOND_LOCK_PICK.get()), 8, 2, 12, 30, 0.05f));
-			trades.add(new VillagerTrades.ItemsForEmeralds(new ItemStack(LocksItems.NETHERITE_LOCK_PICK.get()), 16, 1, 6, 30, 0.05f));
-		}
-		if(mechs) trades.add(new VillagerTrades.ItemsForEmeralds(new ItemStack(LocksItems.STEEL_LOCK_MECHANISM.get()), 8, 1, 8, 30, 0.2f));
-	}
-
-	@SubscribeEvent
-	public static void addWandererTrades(WandererTradesEvent e)
-	{
-		if(!LocksServerConfig.ENABLE_WANDERER_TRADES.get())
-			return;
-		boolean picks = LocksServerConfig.ENABLE_WANDERER_LOCKPICK_TRADES.get();
-		boolean locks = LocksServerConfig.ENABLE_WANDERER_LOCK_TRADES.get();
-		boolean mechs = LocksServerConfig.ENABLE_WANDERER_MECHANISM_TRADES.get();
-		List<ItemListing> generic = e.getGenericTrades();
-		List<ItemListing> rare = e.getRareTrades();
-		if(picks)
-		{
-			generic.add(new VillagerTrades.ItemsForEmeralds(LocksItems.GOLD_LOCK_PICK.get(), 5, 2, 6, 1));
-			generic.add(new VillagerTrades.ItemsForEmeralds(LocksItems.STEEL_LOCK_PICK.get(), 3, 2, 8, 1));
-		}
-		if(locks)
-		{
-			generic.add(new VillagerTrades.EnchantedItemForEmeralds(LocksItems.STEEL_LOCK.get(), 16, 4, 1));
-			rare.add(new VillagerTrades.EnchantedItemForEmeralds(LocksItems.DIAMOND_LOCK.get(), 28, 4, 1));
-			rare.add(new VillagerTrades.EnchantedItemForEmeralds(LocksItems.NETHERITE_LOCK.get(), 40, 4, 1));
-		}
-		if(mechs)
-			rare.add(new VillagerTrades.ItemsForEmeralds(LocksItems.STEEL_LOCK_MECHANISM.get(), 6, 1, 4, 1));
-	}
-
-	// Single registration trigger for ALL chunk loads (disk + freshly generated). The chunk capability NBT
-	// (LockableStorage#deserializeNBT) is now pure chunk-local parsing that may run on an async worker thread
-	// (C2ME); moving the parsed lockables into the world-global handler is main-thread-only work, so it is
-	// deferred here. Without async chunk mods this runs inline and behaviour is unchanged.
+	// Single registration trigger for ALL chunk loads (disk + freshly generated). The chunk attachment
+	// (ChunkLockData.SERIALIZER) is pure chunk-local parsing that may run on an async worker thread (C2ME);
+	// moving the parsed lockables into the world-global handler is main-thread-only work, so it is deferred
+	// here. Without async chunk mods this runs inline and behaviour is unchanged.
+	//
+	// ChunkEvent#getChunk is a ChunkAccess in 1.21.1 and the event also fires for ProtoChunks, so the LevelChunk
+	// guard the 1.20.1 handler had is kept as-is: a ProtoChunk carries no level index to register into, and its
+	// attachment is copied onto the LevelChunk on promotion, which fires this event again.
 	@SubscribeEvent
 	public static void onChunkLoad(ChunkEvent.Load e)
 	{
@@ -296,12 +183,12 @@ public final class LocksForgeEvents
 		Level level = ch.getLevel();
 		if(level.isClientSide)
 			return; // the client populates its handler from packets, not chunk NBT
-		// `ch` IS the live LevelChunk whose load fired this event, and its LockableStorage was already populated by
-		// LevelChunkMixin on the building thread. Capture both NOW and NEVER re-fetch via a blocking Level#getChunk:
-		// under C2ME this handler can fire re-entrantly on the main thread while that thread is draining the chunk
-		// executor (BlockableEventLoop#managedBlock), and getChunk(...,FULL,true) would re-park on the very future
-		// this thread is in the middle of completing -> permanent hang.
-		ILockableStorage storage = ch.getCapability(LocksCapabilities.LOCKABLE_STORAGE).orElse(null);
+		// `ch` IS the live LevelChunk whose load fired this event, and its ChunkLockData was already populated by
+		// the attachment serializer on the building thread. Capture both NOW and NEVER re-fetch via a blocking
+		// Level#getChunk: under C2ME this handler can fire re-entrantly on the main thread while that thread is
+		// draining the chunk executor (BlockableEventLoop#managedBlock), and getChunk(...,FULL,true) would re-park
+		// on the very future this thread is in the middle of completing -> permanent hang.
+		ChunkLockData storage = ChunkLockData.getExisting(ch);
 		if(storage == null)
 			return;
 		int chX = ch.getPos().x, chZ = ch.getPos().z;
@@ -312,10 +199,7 @@ public final class LocksForgeEvents
 			// level.getChunk(...) here.
 			if(!level.hasChunk(chX, chZ))
 				return;
-			ILockableHandler handler = level.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
-			if(handler == null)
-				return;
-			handler.registerChunkStorage(ch, storage, false);
+			LocksLevelServices.get(level).registerChunkStorage(ch, storage, false);
 		});
 	}
 
@@ -325,17 +209,18 @@ public final class LocksForgeEvents
 		if(!(e.getChunk() instanceof LevelChunk ch))
 			return;
 		Level level = ch.getLevel();
-		ILockableHandler handler = level.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
+		// getExisting, not get: an unload must never be the thing that creates a handler for this level.
+		LockableHandler handler = LocksLevelServices.getExisting(level);
 		if(handler == null)
 			return;
-		ILockableStorage storage = ch.getCapability(LocksCapabilities.LOCKABLE_STORAGE).orElse(null);
+		ChunkLockData storage = ChunkLockData.getExisting(ch);
 		if(storage == null)
 			return;
 		// Snapshot the storage now: reading the per-chunk map is thread-safe, but the handler mutation must
-		// happen on the main thread, and the storage capability may be invalidated by the time a deferred task
-		// runs. A lockable straddling a chunk border is only dropped from the handler once no OTHER chunk it
-		// occupies is still loaded — otherwise it vanishes from rendering/sync while a neighbour stays loaded.
-		List<Lockable> present = new ArrayList<>(storage.get().values());
+		// happen on the main thread, and the chunk's attachment may be gone by the time a deferred task runs.
+		// A lockable straddling a chunk border is only dropped from the handler once no OTHER chunk it occupies
+		// is still loaded — otherwise it vanishes from rendering/sync while a neighbour stays loaded.
+		List<Lockable> present = storage.snapshot();
 		if(present.isEmpty())
 			return;
 		int chX = ch.getPos().x, chZ = ch.getPos().z;
@@ -347,13 +232,27 @@ public final class LocksForgeEvents
 		LocksThreadUtil.runOnServerThread(level.getServer(), () -> handler.unregisterChunkStorage(chX, chZ, present));
 	}
 
+	// Sends a chunk's locks to a player the moment the server sends them the chunk itself. Replaces ChunkMapMixin,
+	// whose target (ChunkMap#playerLoadedChunk) no longer exists in 1.21.1. Folded in from LocksChunkSyncEvents.
+	@SubscribeEvent
+	public static void onChunkSent(ChunkWatchEvent.Sent e)
+	{
+		ChunkLockData storage = ChunkLockData.getExisting(e.getChunk());
+		if(storage == null)
+			return;
+		// Snapshot (taken under the storage monitor) so iteration can't throw ConcurrentModificationException if
+		// the handler/storage is mutated on another path while this player is being synced.
+		for(Lockable lkb : storage.snapshot())
+			LocksSync.sendTo(e.getPlayer(), new AddLockableToChunkPayload(lkb, e.getChunk()));
+	}
+
 	@SubscribeEvent
 	public static void onRightClick(PlayerInteractEvent.RightClickBlock e)
 	{
 		BlockPos pos = e.getPos();
 		Level world = e.getLevel();
 		Player player = e.getEntity();
-		ILockableHandler handler = world.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
+		LockableHandler handler = LocksLevelServices.getExisting(world);
 		if(handler == null)
 			return;
 		Int2ObjectMap<Lockable> chunkLockables = handler.getInChunk(pos);
@@ -374,7 +273,7 @@ public final class LocksForgeEvents
 		if(!world.isClientSide && !intersect.isEmpty())
 		{
 			lockChunk = world.getChunkAt(pos);
-			ILockableStorage st = lockChunk.getCapability(LocksCapabilities.LOCKABLE_STORAGE).orElse(null);
+			ChunkLockData st = ChunkLockData.getExisting(lockChunk);
 			if(st != null)
 			{
 				handler.registerChunkStorage(lockChunk, st, false);
@@ -410,7 +309,7 @@ public final class LocksForgeEvents
 		// with shields or other offhand items — Forge fires the main-hand event independently.
 		if(e.getHand() != InteractionHand.MAIN_HAND)
 		{
-			e.setUseBlock(Event.Result.DENY);
+			e.setUseBlock(TriState.FALSE);
 			return;
 		}
 		ItemStack stack = e.getItemStack();
@@ -421,15 +320,15 @@ public final class LocksForgeEvents
 		{
 			Lockable lkb = locked;
 			boolean yieldToBlock = false;
-			e.setUseBlock(Event.Result.DENY);
-			e.setUseItem(Event.Result.DENY);
+			e.setUseBlock(TriState.FALSE);
+			e.setUseItem(TriState.FALSE);
 
 			// Self-heal the client: push the blocking lock to the interacting player so a desynced or missing
 			// client copy re-renders and the pick minigame can resolve it. Bounded to actual blocked interactions.
 			if(!world.isClientSide && lockChunk != null && player instanceof ServerPlayer sp)
 			{
 				LevelChunk syncChunk = lockChunk;
-				LocksNetwork.MAIN.send(PacketDistributor.PLAYER.with(() -> sp), new AddLockableToChunkPacket(lkb, syncChunk));
+				LocksSync.sendTo(sp, new AddLockableToChunkPayload(lkb, syncChunk));
 			}
 
 			if(LocksTagHelper.isLockPick(stack))
@@ -442,7 +341,7 @@ public final class LocksForgeEvents
 				}
 				else
 				{
-					int autoPick = LocksServerConfig.ENABLE_AUTO_PICK.get() ? EnchantmentHelper.getItemEnchantmentLevel(LocksEnchantments.AUTO_PICK.get(), lkb.stack) : 0;
+					int autoPick = LocksServerConfig.ENABLE_AUTO_PICK.get() ? LocksEnchantments.getLevel(world, LocksEnchantments.AUTO_PICK, lkb.stack) : 0;
 					if(autoPick > 0 && !world.isClientSide && world.getRandom().nextFloat() < autoPick * 0.10f)
 					{
 						// Auto-Pick triggered: instant unlock without minigame
@@ -487,7 +386,7 @@ public final class LocksForgeEvents
 			else if(stack.getItem() == LocksItems.KEY_RING.get() && KeyRingItem.containsId(stack, lkb.lock.id))
 			{
 				// Key ring with matching key: find first matching key and toggle
-				IItemHandler inv = stack.getCapability(ForgeCapabilities.ITEM_HANDLER).orElse(null);
+				IItemHandler inv = stack.getCapability(Capabilities.ItemHandler.ITEM);
 				if(inv == null) return;
 				for(int a = 0; a < inv.getSlots(); ++a)
 				{
@@ -573,10 +472,10 @@ public final class LocksForgeEvents
 				if (!awarenessHandled)
 				{
 					// Check curio slots for a key ring with matching key
-					ItemStack curioRing = CuriosHelper.findMatchingKeyRing(player, lkb.lock.id);
+					ItemStack curioRing = findMatchingKeyRingInCurios(player, lkb.lock.id);
 					if (!curioRing.isEmpty())
 					{
-						IItemHandler curioInv = curioRing.getCapability(ForgeCapabilities.ITEM_HANDLER).orElse(null);
+						IItemHandler curioInv = curioRing.getCapability(Capabilities.ItemHandler.ITEM);
 						if (curioInv == null) return;
 						for (int a = 0; a < curioInv.getSlots(); ++a)
 						{
@@ -631,7 +530,7 @@ public final class LocksForgeEvents
 						// Optional theft punishment: shock the player for interacting with a locked block without a key (off by default)
 						ShockingHelper.tryShock(player, lkb.stack, Vec3.atCenterOf(pos), ShockingHelper.Trigger.UNAUTHORIZED_INTERACTION);
 						boolean keyBlank = stack.getItem() == LocksItems.KEY_BLANK.get();
-						if(!LocksServerConfig.ENABLE_SILENT.get() || EnchantmentHelper.getItemEnchantmentLevel(LocksEnchantments.SILENT.get(), lkb.stack) == 0)
+						if(!LocksServerConfig.ENABLE_SILENT.get() || LocksEnchantments.getLevel(world, LocksEnchantments.SILENT, lkb.stack) == 0)
 						{
 							world.playSound(player, pos, LocksSoundEvents.LOCK_RATTLE.get(), SoundSource.BLOCKS, 1f, 1f);
 							if(world.isClientSide && !keyBlank && LocksClientConfig.DEAF_MODE.get())
@@ -657,7 +556,7 @@ public final class LocksForgeEvents
 			// so one click cannot both open the chest and pry the lock off it.
 			if(yieldToBlock)
 			{
-				e.setUseBlock(Event.Result.DEFAULT);
+				e.setUseBlock(TriState.DEFAULT);
 				return;
 			}
 
@@ -676,8 +575,8 @@ public final class LocksForgeEvents
 
 			if(stack.getItem() == LocksItems.MASTER_KEY.get())
 			{
-				e.setUseBlock(Event.Result.DENY);
-				e.setUseItem(Event.Result.DENY);
+				e.setUseBlock(TriState.FALSE);
+				e.setUseItem(TriState.FALSE);
 				world.playSound(player, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
 				if(!world.isClientSide)
 					for(Lockable l : intersect)
@@ -692,8 +591,8 @@ public final class LocksForgeEvents
 					if(l.lock.id == id) { hasMatch = true; break; }
 				if(hasMatch)
 				{
-					e.setUseBlock(Event.Result.DENY);
-					e.setUseItem(Event.Result.DENY);
+					e.setUseBlock(TriState.FALSE);
+					e.setUseItem(TriState.FALSE);
 					world.playSound(player, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
 					if(!world.isClientSide)
 						for(Lockable l : intersect)
@@ -704,7 +603,7 @@ public final class LocksForgeEvents
 			}
 			else if(stack.getItem() == LocksItems.KEY_RING.get())
 			{
-				IItemHandler inv = stack.getCapability(ForgeCapabilities.ITEM_HANDLER).orElse(null);
+				IItemHandler inv = stack.getCapability(Capabilities.ItemHandler.ITEM);
 				if(inv != null)
 				{
 					for(int a = 0; a < inv.getSlots(); ++a)
@@ -727,8 +626,8 @@ public final class LocksForgeEvents
 						}
 						if(matched)
 						{
-							e.setUseBlock(Event.Result.DENY);
-							e.setUseItem(Event.Result.DENY);
+							e.setUseBlock(TriState.FALSE);
+							e.setUseItem(TriState.FALSE);
 							world.playSound(player, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
 							relocked = true;
 							break;
@@ -746,10 +645,10 @@ public final class LocksForgeEvents
 			{
 				for(Lockable candidate : intersect)
 				{
-					ItemStack curioRing = CuriosHelper.findMatchingKeyRing(player, candidate.lock.id);
+					ItemStack curioRing = findMatchingKeyRingInCurios(player, candidate.lock.id);
 					if(!curioRing.isEmpty())
 					{
-						IItemHandler curioInv = curioRing.getCapability(ForgeCapabilities.ITEM_HANDLER).orElse(null);
+						IItemHandler curioInv = curioRing.getCapability(Capabilities.ItemHandler.ITEM);
 						if(curioInv != null)
 						{
 							for(int a = 0; a < curioInv.getSlots(); ++a)
@@ -772,8 +671,8 @@ public final class LocksForgeEvents
 								}
 								if(matched)
 								{
-									e.setUseBlock(Event.Result.DENY);
-									e.setUseItem(Event.Result.DENY);
+									e.setUseBlock(TriState.FALSE);
+									e.setUseItem(TriState.FALSE);
 									world.playSound(player, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
 									relocked = true;
 									break;
@@ -801,7 +700,7 @@ public final class LocksForgeEvents
 					match.add(lkb);
 			if(match.isEmpty())
 				return;
-			e.setUseBlock(Event.Result.DENY);
+			e.setUseBlock(TriState.FALSE);
 			world.playSound(player, pos, SoundEvents.ITEM_BREAK, SoundSource.BLOCKS, 0.8f, 0.8f + world.random.nextFloat() * 0.4f);
 			player.swing(InteractionHand.MAIN_HAND);
 			if(!world.isClientSide)
@@ -825,25 +724,26 @@ public final class LocksForgeEvents
 			return;
 		if (player.level().isClientSide)
 			return;
-		ItemStack curioRing = CuriosHelper.findAnyKeyRing(player);
+		ItemStack curioRing = findAnyKeyRingInCurios(player);
 		if (curioRing.isEmpty())
 			return;
-		NetworkHooks.openScreen((ServerPlayer) player,
-			new KeyRingContainer.Provider(curioRing),
-			new KeyRingContainer.CurioWriter());
+		((ServerPlayer) player).openMenu(new KeyRingContainer.Provider(curioRing), new KeyRingContainer.CurioWriter());
 		e.setCanceled(true);
 		e.setCancellationResult(InteractionResult.SUCCESS);
 	}
 
+	// Pre, not Post: the 1.20.1 handler ran on TickEvent.Phase.START.
 	@SubscribeEvent
-	public static void onPlayerTick(TickEvent.PlayerTickEvent e)
+	public static void onPlayerTick(PlayerTickEvent.Pre e)
 	{
-		if(e.phase != Phase.START)
+		Player player = e.getEntity();
+		// hasData, not getData: polling every player every tick must not attach a Selection to everyone.
+		if(!player.hasData(LocksAttachments.SELECTION.get()))
 			return;
-		ISelection select = e.player.getCapability(LocksCapabilities.SELECTION).orElse(null);
-		if (select == null || select.get() == null)
+		Selection select = player.getData(LocksAttachments.SELECTION.get());
+		if (select.get() == null)
 			return;
-		for (ItemStack stack : e.player.getHandSlots())
+		for (ItemStack stack : player.getHandSlots())
 			if(LocksTagHelper.isLock(stack))
 				return;
 		select.set(null);
@@ -871,7 +771,7 @@ public final class LocksForgeEvents
 	{
 		// Carry On posts a BreakEvent as its pickup gate. When our Carry On compat has already authorized
 		// carrying this locked block, let it through instead of vetoing the pickup as an illegal break.
-		if(CarryOnCompat.isAuthorizedPickup(e.getPos()))
+		if(isAuthorizedCarryOnPickup(e.getPos()))
 			return;
 		if(canBreakLockable(e.getPlayer(), e.getPos()))
 			return;
@@ -888,7 +788,7 @@ public final class LocksForgeEvents
 
 	private static Lockable findLockedAt(Level world, BlockPos pos)
 	{
-		ILockableHandler handler = world.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
+		LockableHandler handler = LocksLevelServices.getExisting(world);
 		if(handler == null)
 			return null;
 		Int2ObjectMap<Lockable> chunkLockables = handler.getInChunk(pos);
@@ -898,5 +798,25 @@ public final class LocksForgeEvents
 			if(lkb.lock.isLocked() && lkb.bb.intersects(pos))
 				return lkb;
 		return null;
+	}
+
+	// Phase 10: restore CuriosHelper.findMatchingKeyRing(player, id) / findAnyKeyRing(player). Until the Curios
+	// compat moves back there is no ring in a curio slot to find, so both authorization paths simply miss and
+	// the interaction falls through to the branch below, exactly as it does without Curios installed.
+	private static ItemStack findMatchingKeyRingInCurios(Player player, int id)
+	{
+		return ItemStack.EMPTY;
+	}
+
+	private static ItemStack findAnyKeyRingInCurios(Player player)
+	{
+		return ItemStack.EMPTY;
+	}
+
+	// Phase 10: restore CarryOnCompat.isAuthorizedPickup(pos). Without the compat nothing ever authorizes a
+	// carried pickup, so every BreakEvent over a locked block is judged as an ordinary break.
+	private static boolean isAuthorizedCarryOnPickup(BlockPos pos)
+	{
+		return false;
 	}
 }

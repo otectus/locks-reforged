@@ -20,8 +20,9 @@ import net.minecraft.tags.TagKey;
 import net.minecraft.util.GsonHelper;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Rarity;
-import net.minecraft.world.level.storage.loot.LootDataType;
-import net.minecraftforge.registries.ForgeRegistries;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.storage.loot.LootTable;
 
 public final class LootValueCalculator
 {
@@ -36,7 +37,7 @@ public final class LootValueCalculator
 	{
 		cache.clear();
 		int computed = 0;
-		for (ResourceLocation id : server.getLootData().getKeys(LootDataType.TABLE))
+		for (ResourceLocation id : server.reloadableRegistries().getKeys(Registries.LOOT_TABLE))
 		{
 			if (!id.getPath().startsWith("chests/"))
 				continue;
@@ -52,6 +53,11 @@ public final class LootValueCalculator
 	public static double getCachedLootValue(ResourceLocation lootTableId)
 	{
 		return cache.getOrDefault(lootTableId, 0.0);
+	}
+
+	public static double getLootValue(MinecraftServer server, ResourceKey<LootTable> lootTable)
+	{
+		return getLootValue(server, lootTable.location());
 	}
 
 	public static double getLootValue(MinecraftServer server, ResourceLocation lootTableId)
@@ -84,7 +90,7 @@ public final class LootValueCalculator
 			return null;
 		}
 
-		ResourceLocation resourceId = new ResourceLocation(lootTableId.getNamespace(), "loot_tables/" + lootTableId.getPath() + ".json");
+		ResourceLocation resourceId = ResourceLocation.fromNamespaceAndPath(lootTableId.getNamespace(), "loot_table/" + lootTableId.getPath() + ".json");
 		try
 		{
 			Resource resource = server.getResourceManager().getResource(resourceId).orElse(null);
@@ -174,7 +180,7 @@ public final class LootValueCalculator
 		if (itemId == null)
 			return 0;
 
-		Item item = ForgeRegistries.ITEMS.getValue(itemId);
+		Item item = BuiltInRegistries.ITEM.get(itemId);
 		if (item == null)
 			return 0;
 
@@ -328,7 +334,7 @@ public final class LootValueCalculator
 		if (item == null || count <= 0)
 			return 0;
 
-		ResourceLocation itemId = ForgeRegistries.ITEMS.getKey(item);
+		ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(item);
 		double base = LocksConfig.itemValueOverrides != null && itemId != null
 			? LocksConfig.itemValueOverrides.getOrDefault(itemId, LocksConfig.DEFAULT_ITEM_VALUE.get())
 			: LocksConfig.DEFAULT_ITEM_VALUE.get();

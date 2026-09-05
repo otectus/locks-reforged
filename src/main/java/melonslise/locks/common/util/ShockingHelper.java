@@ -11,7 +11,7 @@ import melonslise.locks.common.init.LocksTagHelper;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.enchantment.EnchantmentHelper;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -51,11 +51,12 @@ public final class ShockingHelper
 	 * The effective Shocking level for a lock stack: 0 when Shocking is disabled, otherwise the enchantment
 	 * level. When 'Shocking Requires Enchantment' is false, unenchanted locks shock as level 1.
 	 */
-	public static int getLevel(ItemStack lockStack)
+	public static int getLevel(Level world, ItemStack lockStack)
 	{
 		if(!LocksServerConfig.ENABLE_SHOCKING.get())
 			return 0;
-		int level = EnchantmentHelper.getItemEnchantmentLevel(LocksEnchantments.SHOCKING.get(), lockStack);
+		// Enchantment holders live in a world's registry access now, so the level takes the world it is read in.
+		int level = LocksEnchantments.getLevel(world, LocksEnchantments.SHOCKING, lockStack);
 		if(level <= 0 && !LocksServerConfig.SHOCKING_REQUIRES_ENCHANTMENT.get())
 			level = 1;
 		return level;
@@ -82,7 +83,7 @@ public final class ShockingHelper
 			return false;
 		if(!isTriggerEnabled(trigger))
 			return false;
-		int level = getLevel(lockStack);
+		int level = getLevel(player.level(), lockStack);
 		if(level <= 0)
 			return false;
 		float damage = computeDamage(level);
@@ -123,10 +124,10 @@ public final class ShockingHelper
 		int grounded = 0;
 		ItemStack main = player.getMainHandItem();
 		if(LocksTagHelper.isLockPick(main))
-			grounded = Math.max(grounded, EnchantmentHelper.getItemEnchantmentLevel(LocksEnchantments.GROUNDED.get(), main));
+			grounded = Math.max(grounded, LocksEnchantments.getLevel(player.level(), LocksEnchantments.GROUNDED, main));
 		ItemStack off = player.getOffhandItem();
 		if(LocksTagHelper.isLockPick(off))
-			grounded = Math.max(grounded, EnchantmentHelper.getItemEnchantmentLevel(LocksEnchantments.GROUNDED.get(), off));
+			grounded = Math.max(grounded, LocksEnchantments.getLevel(player.level(), LocksEnchantments.GROUNDED, off));
 		return grounded;
 	}
 }

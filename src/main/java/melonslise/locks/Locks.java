@@ -7,9 +7,14 @@ import net.minecraft.resources.ResourceLocation;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
 
+import melonslise.locks.common.config.LocksClientConfig;
+import melonslise.locks.common.config.LocksConfig;
+import melonslise.locks.common.config.LocksServerConfig;
 import melonslise.locks.common.init.LocksAttachments;
 import melonslise.locks.common.init.LocksBlocks;
+import melonslise.locks.common.init.LocksConditions;
 import melonslise.locks.common.init.LocksCreativeTabs;
 import melonslise.locks.common.init.LocksDataComponents;
 import melonslise.locks.common.init.LocksFeatures;
@@ -33,7 +38,11 @@ public final class Locks
 
 	public Locks(IEventBus modBus, ModContainer container)
 	{
-		// Phase 6: container.registerConfig(Type.SERVER/COMMON/CLIENT, ...)
+		// File names are stated explicitly and match the 1.20.1 defaults, so an upgraded instance keeps loading
+		// its existing locks-server/common/client.toml instead of silently resetting to defaults (doc §75).
+		container.registerConfig(ModConfig.Type.SERVER, LocksServerConfig.SPEC, "locks-server.toml");
+		container.registerConfig(ModConfig.Type.COMMON, LocksConfig.SPEC, "locks-common.toml");
+		container.registerConfig(ModConfig.Type.CLIENT, LocksClientConfig.SPEC, "locks-client.toml");
 
 		LocksBlocks.register(modBus);
 		LocksItems.register(modBus);
@@ -45,5 +54,6 @@ public final class Locks
 		LocksRecipeSerializers.register(modBus);
 		LocksCreativeTabs.register(modBus);
 		LocksAttachments.register(modBus);
+		LocksConditions.register(modBus);
 	}
 }

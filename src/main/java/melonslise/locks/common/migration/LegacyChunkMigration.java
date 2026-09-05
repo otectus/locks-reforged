@@ -29,7 +29,7 @@ import net.neoforged.neoforge.server.ServerLifecycleHooks;
  *
  * Runs on the chunk IO worker (ChunkDataEvent.Load), where the chunk is not yet visible to anything, so setting the
  * attachment is safe; NeoForge copies chunk attachments from the ProtoChunk to the LevelChunk on promotion. This
- * handler deliberately never touches LockableHandler -- handler registration stays in ChunkEvent.Load (Phase 6).
+ * handler deliberately never touches LockableHandler -- handler registration stays in ChunkEvent.Load.
  */
 @EventBusSubscriber(modid = Locks.ID)
 public final class LegacyChunkMigration

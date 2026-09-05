@@ -10,9 +10,9 @@ import javax.annotation.Nullable;
 
 import melonslise.locks.common.config.LocksConfig;
 import melonslise.locks.common.config.LocksServerConfig;
-import melonslise.locks.common.init.LocksCapabilities;
+import melonslise.locks.common.storage.LockableHandler;
+import melonslise.locks.common.storage.LocksLevelServices;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import melonslise.locks.common.init.LocksEnchantments;
 import melonslise.locks.common.item.LockItem;
 import net.minecraft.world.entity.player.Player;
@@ -21,7 +21,7 @@ import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
+import net.minecraft.world.RandomizableContainer;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.block.state.properties.ChestType;
@@ -35,7 +35,7 @@ import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
-import net.minecraftforge.fml.ModList;
+import net.neoforged.fml.ModList;
 
 public final class LocksUtil
 {
@@ -113,11 +113,11 @@ public final class LocksUtil
 
 	public static Stream<Lockable> intersecting(Level world, BlockPos pos)
 	{
-		return world.getCapability(LocksCapabilities.LOCKABLE_HANDLER).lazyMap(cap ->
-		{
-			Int2ObjectMap<Lockable> chunk = cap.getInChunk(pos);
-			return chunk != null ? chunk.values().stream().filter(lkb -> lkb.bb.intersects(pos)) : Stream.<Lockable>empty();
-		}).orElse(Stream.empty());
+		LockableHandler handler = LocksLevelServices.getExisting(world);
+		if(handler == null)
+			return Stream.empty();
+		Int2ObjectMap<Lockable> chunk = handler.getInChunk(pos);
+		return chunk != null ? chunk.values().stream().filter(lkb -> lkb.bb.intersects(pos)) : Stream.<Lockable>empty();
 	}
 
 	public static boolean locked(Level world, BlockPos pos)
@@ -131,7 +131,7 @@ public final class LocksUtil
 	{
 		if(!LocksServerConfig.ENABLE_AWARENESS.get())
 			return false;
-		if(EnchantmentHelper.getItemEnchantmentLevel(LocksEnchantments.AWARENESS.get(), lockable.stack) <= 0)
+		if(LocksEnchantments.getLevel(player.level(), LocksEnchantments.AWARENESS, lockable.stack) <= 0)
 			return false;
 		java.util.UUID owner = LockItem.getOwner(lockable.stack);
 		return owner != null && owner.equals(player.getUUID());
@@ -205,7 +205,7 @@ public final class LocksUtil
 			// Skip Lootr block entities — Lootr manages its own per-player loot generation
 			if(be.getClass().getName().toLowerCase(java.util.Locale.ROOT).contains("lootr"))
 				continue;
-			if(be instanceof RandomizableContainerBlockEntity container && container.lootTable != null)
+			if(be instanceof RandomizableContainer container && container.getLootTable() != null)
 				container.unpackLootTable(player);
 		}
 	}
@@ -226,7 +226,7 @@ public final class LocksUtil
 		if(state.getValue(ChestBlock.TYPE) == ChestType.RIGHT && !lootr)
 			return null;
 		BlockEntity be = access.getBlockEntity(pos);
-		if(!(be instanceof RandomizableContainerBlockEntity container) || container.lootTable == null)
+		if(!(be instanceof RandomizableContainer container) || container.getLootTable() == null)
 			return null;
 
 		if(!chance(rng, LocksConfig.GENERATION_CHANCE.get()))
@@ -236,15 +236,15 @@ public final class LocksUtil
 		boolean usedLootScaling = false;
 		if(LocksConfig.LOOT_SCALED_LOCKS.get())
 		{
-			double lootValue = LootValueCalculator.getLootValue(level.getServer(), container.lootTable);
+			double lootValue = LootValueCalculator.getLootValue(level.getServer(), container.getLootTable());
 			if(!Double.isNaN(lootValue))
 			{
-				stack = LocksConfig.getLockForLootValue(lootValue, rng);
+				stack = LocksConfig.getLockForLootValue(lootValue, rng, level.registryAccess());
 				usedLootScaling = true;
 			}
 		}
 		if(!usedLootScaling)
-			stack = LocksConfig.getRandomLock(rng);
+			stack = LocksConfig.getRandomLock(rng, level.registryAccess());
 
 		// When loot-scaled locks are enabled and the loot value is below all tier thresholds, skip this chest
 		if(stack.isEmpty())

@@ -5,6 +5,7 @@ import java.util.List;
 import javax.annotation.Nullable;
 
 import melonslise.locks.Locks;
+import melonslise.locks.common.config.LocksServerConfig;
 import melonslise.locks.common.init.LockTypeRegistry;
 import melonslise.locks.common.init.LocksEnchantments;
 import melonslise.locks.common.init.LocksTagHelper;
@@ -38,12 +39,6 @@ public class LockPickItem extends Item
 		super(props);
 	}
 
-	// Phase 6: restore LocksServerConfig.ENABLE_ATTUNEMENT.get() / ENABLE_COMPLEXITY.get() and
-	// ATTUNEMENT_STRENGTH_PER_LEVEL.get(). Hard-coded to the 1.20.1 config defaults while LocksConfig is parked.
-	private static final boolean ENABLE_ATTUNEMENT = true;
-	private static final boolean ENABLE_COMPLEXITY = true;
-	private static final double ATTUNEMENT_STRENGTH_PER_LEVEL = 0.10d;
-
 	// The 1.20.1 NBT key, kept for naming continuity. It is migration-only input now: a legacy value lands in
 	// locks:legacy_pick_strength and nothing ever writes it again.
 	public static final String KEY_STRENGTH = LocksItemData.KEY_STRENGTH;
@@ -63,14 +58,14 @@ public class LockPickItem extends Item
 	public static boolean canPick(ItemStack stack, int cmp)
 	{
 		float strength = getStrength(stack);
-		if(ENABLE_ATTUNEMENT)
-			strength += LocksEnchantments.getLevel(serverProvider(), LocksEnchantments.ATTUNEMENT, stack) * (float) ATTUNEMENT_STRENGTH_PER_LEVEL;
+		if(LocksServerConfig.ENABLE_ATTUNEMENT.get())
+			strength += LocksEnchantments.getLevel(serverProvider(), LocksEnchantments.ATTUNEMENT, stack) * (float) (double) LocksServerConfig.ATTUNEMENT_STRENGTH_PER_LEVEL.get();
 		return strength > cmp * 0.25f;
 	}
 
 	public static boolean canPick(ItemStack stack, Lockable lkb)
 	{
-		return canPick(stack, ENABLE_COMPLEXITY ? LocksEnchantments.getLevel(serverProvider(), LocksEnchantments.COMPLEXITY, lkb.stack) : 0);
+		return canPick(stack, LocksServerConfig.ENABLE_COMPLEXITY.get() ? LocksEnchantments.getLevel(serverProvider(), LocksEnchantments.COMPLEXITY, lkb.stack) : 0);
 	}
 
 	// Enchantment holders live in a world's registry access, which these two static entry points are not given.

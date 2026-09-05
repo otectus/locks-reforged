@@ -5,6 +5,7 @@ import java.util.function.Consumer;
 import javax.annotation.Nullable;
 
 import melonslise.locks.Locks;
+import melonslise.locks.common.config.LocksServerConfig;
 import melonslise.locks.common.container.LockPickingPolicy.PinOutcome;
 import melonslise.locks.common.init.LockTypeRegistry;
 import melonslise.locks.common.init.LocksEnchantments;
@@ -18,6 +19,8 @@ import melonslise.locks.common.storage.LockableHandler;
 import melonslise.locks.common.storage.LocksLevelServices;
 import melonslise.locks.common.util.Cuboid6i;
 import melonslise.locks.common.util.Lockable;
+import melonslise.locks.common.util.LocksUtil;
+import melonslise.locks.common.util.ShockingHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
@@ -61,22 +64,6 @@ public class LockPickingContainer extends AbstractContainerMenu
 
 	public static final Component TITLE = Component.translatable(Locks.ID + ".gui.lockpicking.title");
 
-	// Phase 6: restore the LocksServerConfig value behind each of these. Hard-coded to the 1.20.1 config defaults
-	// while LocksConfig is parked.
-	private static final boolean ENABLE_SHOCKING = true;
-	private static final boolean ENABLE_STURDY = true;
-	private static final boolean ENABLE_COMPLEXITY = true;
-	private static final boolean ENABLE_QUIET_HAND = true;
-	private static final boolean ENABLE_LAST_CATCH = true;
-	private static final boolean ENABLE_FINESSE = true;
-	private static final boolean NETHERITE_PICK_UNBREAKABLE = false;
-	private static final boolean ALLOW_ITEMLESS_LOCK_PICKING = false;
-	private static final double QUIET_HAND_VOLUME = 0.25d;
-	private static final double LAST_CATCH_SAVE_CHANCE = 0.20d;
-	private static final double FINESSE_WEAR_REDUCTION_PER_LEVEL = 0.15d;
-	private static final double STURDY_WEAR_PER_LEVEL = 0.5d;
-	private static final double NEAR_MISS_WEAR_MULTIPLIER = 0.33d;
-
 	public final Player player;
 	public final InteractionHand hand;
 	public final LockPickingMode mode;
@@ -99,9 +86,9 @@ public class LockPickingContainer extends AbstractContainerMenu
 		Lockable.State state = lkb.getLockState(player.level());
 		this.pos = state == null ? lkb.bb.center() : state.pos;
 
-		this.shocking = ENABLE_SHOCKING ? LocksEnchantments.getLevel(player.level(), LocksEnchantments.SHOCKING, this.lockable.stack) : 0;
-		this.sturdy = ENABLE_STURDY ? LocksEnchantments.getLevel(player.level(), LocksEnchantments.STURDY, this.lockable.stack) : 0;
-		this.complexity = ENABLE_COMPLEXITY ? LocksEnchantments.getLevel(player.level(), LocksEnchantments.COMPLEXITY, this.lockable.stack) : 0;
+		this.shocking = LocksServerConfig.ENABLE_SHOCKING.get() ? LocksEnchantments.getLevel(player.level(), LocksEnchantments.SHOCKING, this.lockable.stack) : 0;
+		this.sturdy = LocksServerConfig.ENABLE_STURDY.get() ? LocksEnchantments.getLevel(player.level(), LocksEnchantments.STURDY, this.lockable.stack) : 0;
+		this.complexity = LocksServerConfig.ENABLE_COMPLEXITY.get() ? LocksEnchantments.getLevel(player.level(), LocksEnchantments.COMPLEXITY, this.lockable.stack) : 0;
 
 		// Syncs the player inventory
 
@@ -113,7 +100,7 @@ public class LockPickingContainer extends AbstractContainerMenu
 			this.addSlot(new HiddenSlot(player.getInventory(), slots, 0, 0));
 	}
 
-	// Opens a lock-picking session for one player. Phase 6's interaction handler is the only caller; keeping the
+	// Opens a lock-picking session for one player. LocksGameEvents' interaction handler is the only caller; keeping the
 	// openMenu plumbing here means the extra data the server writes and the data FACTORY reads stay side by side.
 	public static void open(ServerPlayer player, Lockable lkb, LockPickingMode mode, InteractionHand hand)
 	{
@@ -138,7 +125,7 @@ public class LockPickingContainer extends AbstractContainerMenu
 			player.distanceToSqr(this.pos),
 			this.mode == LockPickingMode.ITEM_BACKED && this.isValidPick(player.getItemInHand(this.hand)),
 			player.getItemInHand(this.hand).isEmpty(),
-			ALLOW_ITEMLESS_LOCK_PICKING);
+			LocksServerConfig.ALLOW_ITEMLESS_LOCK_PICKING.get());
 	}
 
 	@Override
@@ -178,19 +165,19 @@ public class LockPickingContainer extends AbstractContainerMenu
 		else
 		{
 			if(LockPickingPolicy.triggersPickBreakShock(outcome))
-				tryShock(this.player, this.lockable.stack, this.player.position());
+				ShockingHelper.tryShock(this.player, this.lockable.stack, this.player.position(), ShockingHelper.Trigger.PICK_BREAK);
 			// Opt-in punishment, off by default. Mutually exclusive with PICK_BREAK above; an itemless miss
 			// reaches this one instead, since nothing broke.
 			else if(LockPickingPolicy.triggersWrongPinShock(outcome))
-				tryShock(this.player, this.lockable.stack, this.pos);
+				ShockingHelper.tryShock(this.player, this.lockable.stack, this.pos, ShockingHelper.Trigger.WRONG_PIN);
 			if(outcome != PinOutcome.PICK_BROKE)
 			{
 				// No Quiet Hand special case for itemless: the hand is empty, so the enchantment level is 0
 				// and this already yields full volume.
 				ItemStack pickStack = this.player.getItemInHand(this.hand);
-				float failVolume = ENABLE_QUIET_HAND
+				float failVolume = LocksServerConfig.ENABLE_QUIET_HAND.get()
 					&& LocksEnchantments.getLevel(this.player.level(), LocksEnchantments.QUIET_HAND, pickStack) > 0
-					? (float) QUIET_HAND_VOLUME : 1f;
+					? (float) (double) LocksServerConfig.QUIET_HAND_VOLUME.get() : 1f;
 				this.player.level().playSound(null, this.pos.x, this.pos.y, this.pos.z, LocksSoundEvents.PIN_FAIL.get(), SoundSource.BLOCKS, failVolume, 1f);
 			}
 		}
@@ -217,7 +204,7 @@ public class LockPickingContainer extends AbstractContainerMenu
 		ItemStack pickStack = player.getItemInHand(this.hand);
 		if (!LocksTagHelper.isLockPick(pickStack))
 			return false;
-		if (NETHERITE_PICK_UNBREAKABLE
+		if (LocksServerConfig.NETHERITE_PICK_UNBREAKABLE.get()
 			&& LockPickItem.isNetheriteLockPick(pickStack))
 			return false;
 		// A pick registered without a durability pool (definition durability 0, or a third-party tagged
@@ -226,20 +213,20 @@ public class LockPickingContainer extends AbstractContainerMenu
 			return false;
 		// Last Catch is the only die roll left anywhere in this path, and it can only ever SAVE durability.
 		// It never breaks anything, so a pick still dies exactly when its pool hits zero and not before.
-		int lastCatch = ENABLE_LAST_CATCH
+		int lastCatch = LocksServerConfig.ENABLE_LAST_CATCH.get()
 			? LocksEnchantments.getLevel(player.level(), LocksEnchantments.LAST_CATCH, pickStack) : 0;
-		if (lastCatch > 0 && player.level().getRandom().nextFloat() < (float) LAST_CATCH_SAVE_CHANCE)
+		if (lastCatch > 0 && player.level().getRandom().nextFloat() < (float) (double) LocksServerConfig.LAST_CATCH_SAVE_CHANCE.get())
 			return false;
-		int finesse = ENABLE_FINESSE
+		int finesse = LocksServerConfig.ENABLE_FINESSE.get()
 			? LocksEnchantments.getLevel(player.level(), LocksEnchantments.FINESSE, pickStack) : 0;
 		int wear = LockPickWearPolicy.wearFor(
 			LockTypeRegistry.getLockStats(this.lockable.stack.getItem()).pickWear(),
 			this.isNearMiss(pin),
-			NEAR_MISS_WEAR_MULTIPLIER,
+			LocksServerConfig.NEAR_MISS_WEAR_MULTIPLIER.get(),
 			this.sturdy,
-			STURDY_WEAR_PER_LEVEL,
+			LocksServerConfig.STURDY_WEAR_PER_LEVEL.get(),
 			finesse,
-			FINESSE_WEAR_REDUCTION_PER_LEVEL);
+			LocksServerConfig.FINESSE_WEAR_REDUCTION_PER_LEVEL.get());
 		boolean pickBroke = LockPickItem.damagePick(pickStack, player, this.hand, wear);
 		// damagePick observes hurtAndBreak's actual result, including Unbreaking and creative mode, and only
 		// removes the one active pick from a stack. Never predict a break from damage + wear.
@@ -285,57 +272,10 @@ public class LockPickingContainer extends AbstractContainerMenu
 		// Explicit target, never a toggle — a finished pick must never re-lock because state moved underneath it.
 		// Deliberately not re-checking canAttempt here: the pins are already solved, and an item landing in the
 		// hand on the closing tick should not swallow the result.
-		setLocked(player.level(), this.lockable, false, player);
+		LocksUtil.setLocked(player.level(), this.lockable, false, player);
 		// null, not player: this runs on the server, where passing the player would EXCLUDE them from the sound.
 		this.player.level().playSound(null, this.pos.x, this.pos.y, this.pos.z, LocksSoundEvents.LOCK_OPEN.get(), SoundSource.BLOCKS, 1f, 1f);
-		resolveLootTables(this.player.level(), this.lockable, this.player);
-	}
-
-	// Phase 6: restore ShockingHelper.tryShock(player, lockStack, soundPos, Trigger.PICK_BREAK/WRONG_PIN). It needs
-	// LocksServerConfig and LocksDamageSources, both still parked, so a broken pick deals no shock damage yet.
-	private static void tryShock(Player player, ItemStack lockStack, Vec3 soundPos) {}
-
-	// Phase 6: restore LocksUtil.setLocked/closeDoors -- inlined verbatim while LocksUtil is parked. Enforces
-	// "locked implies physically closed" so a door can never stay open under a lock that reports locked.
-	private static void setLocked(Level world, Lockable lockable, boolean locked, @Nullable Entity source)
-	{
-		if(locked)
-			closeDoors(world, lockable.bb, source);
-		lockable.lock.setLocked(locked);
-	}
-
-	private static void closeDoors(Level world, Cuboid6i bb, @Nullable Entity source)
-	{
-		if(world.isClientSide)
-			return;
-		for(BlockPos pos : bb.getContainedPos())
-		{
-			if(!world.hasChunkAt(pos))
-				continue;
-			BlockState state = world.getBlockState(pos);
-			if(!(state.getBlock() instanceof DoorBlock door) || !state.getValue(DoorBlock.OPEN))
-				continue;
-			door.setOpen(source, world, state, pos.immutable(), false);
-		}
-	}
-
-	// Phase 6: restore LocksUtil.resolveLootTables -- inlined verbatim while LocksUtil is parked. 1.21.1 moved the
-	// loot table off the block entity field onto the RandomizableContainer interface.
-	private static void resolveLootTables(Level level, Lockable lockable, Player player)
-	{
-		if(level.isClientSide)
-			return;
-		for(BlockPos pos : lockable.bb.getContainedPos())
-		{
-			BlockEntity be = level.getBlockEntity(pos);
-			if(be == null)
-				continue;
-			// Skip Lootr block entities — Lootr manages its own per-player loot generation
-			if(be.getClass().getName().toLowerCase(java.util.Locale.ROOT).contains("lootr"))
-				continue;
-			if(be instanceof RandomizableContainer container && container.getLootTable() != null)
-				container.unpackLootTable(player);
-		}
+		LocksUtil.resolveLootTables(this.player.level(), this.lockable, this.player);
 	}
 
 	public static final IContainerFactory<LockPickingContainer> FACTORY = (id, inv, buf) ->

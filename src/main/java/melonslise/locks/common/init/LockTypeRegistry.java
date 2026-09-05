@@ -18,6 +18,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 
 import melonslise.locks.Locks;
+import melonslise.locks.common.config.LocksConfig;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.GsonHelper;
 import net.minecraft.world.item.Item;
@@ -241,7 +242,7 @@ public final class LockTypeRegistry
 	{
 		LOCK_STATS = new LinkedHashMap<>(LOCK_DEFAULTS);
 		LOCKPICK_STATS = new LinkedHashMap<>(LOCKPICK_DEFAULTS);
-		// Phase 6: LocksConfig.applyConfigStatOverrides();
+		LocksConfig.applyConfigStatOverrides();
 	}
 
 	public static void applyConfigLockOverride(ResourceLocation id, int length, int enchant, int resistance, int pickWear)

@@ -12,7 +12,9 @@ import melonslise.locks.common.init.LocksSoundEvents;
 import melonslise.locks.common.storage.LockableHandler;
 import melonslise.locks.common.storage.LocksLevelServices;
 import melonslise.locks.common.storage.Selection;
+import melonslise.locks.common.config.LocksServerConfig;
 import melonslise.locks.common.util.Cuboid6i;
+import melonslise.locks.common.util.LocksUtil;
 import melonslise.locks.common.util.Lock;
 import melonslise.locks.common.util.Lockable;
 import melonslise.locks.common.util.Transform;
@@ -52,23 +54,6 @@ public class LockItem extends LockingItem
 	public static final String KEY_LENGTH = LocksItemData.KEY_LENGTH;
 	public static final String KEY_OWNER = LocksItemData.KEY_OWNER;
 
-	// Phase 6: restore LocksServerConfig.EASY_LOCK.get() / ENABLE_AWARENESS.get() and canLock(world, pos).
-	// Hard-coded to the 1.20.1 config defaults while LocksConfig is parked; canLock is driven entirely by
-	// config-supplied block tags and name patterns, so with no config loaded every block is lockable.
-	private static final boolean EASY_LOCK = true;
-	private static final boolean ENABLE_AWARENESS = true;
-
-	private static boolean canLock(Level world, BlockPos pos)
-	{
-		return true;
-	}
-
-	// Phase 6: restore LocksUtil.closeDoors(world, bb, player), which enforces "locked implies closed" on a
-	// door that happened to be open when the lock went on.
-	private static void closeDoors(Level world, Cuboid6i bb, Player player)
-	{
-	}
-
 	public static boolean isOpen(ItemStack stack)
 	{
 		return LocksItemData.isOpen(stack);
@@ -106,13 +91,13 @@ public class LockItem extends LockingItem
 	{
 		Level world = ctx.getLevel();
 		BlockPos pos = ctx.getClickedPos();
-		if (!canLock(world, pos))
+		if (!LocksServerConfig.canLock(world, pos))
 			return InteractionResult.PASS;
 		LockableHandler handler = LocksLevelServices.get(world);
 		Int2ObjectMap<Lockable> chunkLkbs = handler.getInChunk(pos);
 		if(chunkLkbs != null && chunkLkbs.values().stream().anyMatch(lkb -> lkb.bb.intersects(pos)))
 			return InteractionResult.PASS;
-		return EASY_LOCK ? this.easyLock(ctx) : this.freeLock(ctx);
+		return LocksServerConfig.EASY_LOCK.get() ? this.easyLock(ctx) : this.freeLock(ctx);
 	}
 
 	public InteractionResult freeLock(UseOnContext ctx)
@@ -135,7 +120,7 @@ public class LockItem extends LockingItem
 			ItemStack stack = ctx.getItemInHand();
 			ItemStack lockStack = stack.copy();
 			lockStack.setCount(1);
-			if (ENABLE_AWARENESS && LocksEnchantments.getLevel(world, LocksEnchantments.AWARENESS, lockStack) > 0)
+			if (LocksServerConfig.ENABLE_AWARENESS.get() && LocksEnchantments.getLevel(world, LocksEnchantments.AWARENESS, lockStack) > 0)
 				setOwner(lockStack, player.getUUID());
 			LockableHandler handler = LocksLevelServices.get(world);
 			Lockable lockable = new Lockable(new Cuboid6i(pos1, pos), Lock.from(stack), Transform.fromDirection(ctx.getClickedFace(), player.getDirection().getOpposite()), lockStack, world);
@@ -144,7 +129,7 @@ public class LockItem extends LockingItem
 			// A lock placed on an already-open door must not leave it open: enforce the same
 			// "locked implies closed" invariant the unlock/re-lock paths go through.
 			if (lockable.lock.isLocked())
-				closeDoors(world, lockable.bb, player);
+				LocksUtil.closeDoors(world, lockable.bb, player);
 			world.playSound(null, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
 			if (!player.isCreative())
 				stack.shrink(1);
@@ -180,7 +165,7 @@ public class LockItem extends LockingItem
 		ItemStack stack = ctx.getItemInHand();
 		ItemStack lockStack = stack.copy();
 		lockStack.setCount(1);
-		if (ENABLE_AWARENESS && LocksEnchantments.getLevel(world, LocksEnchantments.AWARENESS, lockStack) > 0)
+		if (LocksServerConfig.ENABLE_AWARENESS.get() && LocksEnchantments.getLevel(world, LocksEnchantments.AWARENESS, lockStack) > 0)
 			setOwner(lockStack, player.getUUID());
 		LockableHandler handler = LocksLevelServices.get(world);
 		Lockable lockable = new Lockable(new Cuboid6i(pos, pos1), Lock.from(stack), Transform.fromDirection(ctx.getClickedFace(), player.getDirection().getOpposite()), lockStack, world);
@@ -189,7 +174,7 @@ public class LockItem extends LockingItem
 		// A lock placed on an already-open door must not leave it open: enforce the same
 		// "locked implies closed" invariant the unlock/re-lock paths go through.
 		if (lockable.lock.isLocked())
-			closeDoors(world, lockable.bb, player);
+			LocksUtil.closeDoors(world, lockable.bb, player);
 		world.playSound(null, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
 		if (!player.isCreative())
 			stack.shrink(1);

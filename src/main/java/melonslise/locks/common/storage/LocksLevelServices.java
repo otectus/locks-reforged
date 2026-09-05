@@ -40,7 +40,7 @@ public final class LocksLevelServices
 		}
 	}
 
-	// Phase 6: called from LevelEvent.Unload / ServerStoppedEvent; Phase 8: client logout.
+	// Called from LevelEvent.Unload (LocksGameEvents); Phase 8 adds the client logout path.
 	public static void clear(Level world)
 	{
 		synchronized(HANDLERS)
@@ -49,7 +49,7 @@ public final class LocksLevelServices
 		}
 	}
 
-	// Phase 6: called from ServerStoppedEvent.
+	// Called from ServerStoppedEvent (LocksGameEvents).
 	public static void clearAll()
 	{
 		synchronized(HANDLERS)

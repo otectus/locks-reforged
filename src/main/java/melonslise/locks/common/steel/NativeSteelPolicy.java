@@ -21,7 +21,7 @@ import melonslise.locks.Locks;
  * diagnostic log — routes through this class so the "ignore Locks' own tag entries" rule and the AUTO/
  * FORCE_NATIVE/EXTERNAL_ONLY semantics live in exactly one place.
  *
- * <p>Detection must never conclude "external steel exists" merely because {@code forge:ingots/steel} is
+ * <p>Detection must never conclude "external steel exists" merely because {@code c:ingots/steel} is
  * non-empty: Locks always registers {@code locks:steel_ingot} into that tag. {@link #isNativeId} filters out
  * Locks' own namespace and the known fallback IDs before counting foreign providers.
  *

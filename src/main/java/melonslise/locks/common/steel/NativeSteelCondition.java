@@ -2,21 +2,21 @@ package melonslise.locks.common.steel;
 
 import java.util.Locale;
 
-import com.google.gson.JsonObject;
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.MapCodec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
 
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.GsonHelper;
-import net.minecraftforge.common.crafting.conditions.ICondition;
-import net.minecraftforge.common.crafting.conditions.IConditionSerializer;
+import net.neoforged.neoforge.common.conditions.ICondition;
 
 import melonslise.locks.Locks;
 import melonslise.locks.common.config.LocksServerConfig;
 
 /**
  * A recipe/advancement condition ({@code "type": "locks:steel"}) that gates a recipe on the current
- * {@link NativeSteelPolicy} decision. Unlike Forge's stock {@code forge:tag_empty}, it filters out Locks' own
+ * {@link NativeSteelPolicy} decision. Unlike NeoForge's stock {@code neoforge:tag_empty}, it filters out Locks' own
  * tag entries, so it can tell whether a <em>foreign</em> mod actually provides steel even though Locks always
- * populates {@code forge:ingots/steel}.
+ * populates {@code c:ingots/steel}.
  *
  * <p>Usage — one {@code query} per condition:
  * <pre>{@code
@@ -24,11 +24,11 @@ import melonslise.locks.common.config.LocksServerConfig;
  *   { "type": "locks:steel", "query": "native_nugget" }     // load only when the native nugget is active
  *   { "type": "locks:steel", "query": "steel_available" }   // load when any steel ingot exists (native or foreign)
  * }</pre>
- * Negate with the stock {@code forge:not} wrapper (e.g. the iron-mechanism fallback loads when steel is absent).
+ * Negate with the stock {@code neoforge:not} wrapper (e.g. the iron-mechanism fallback loads when steel is absent).
  */
 public final class NativeSteelCondition implements ICondition
 {
-	public static final ResourceLocation NAME = new ResourceLocation(Locks.ID, "steel");
+	public static final ResourceLocation NAME = Locks.id("steel");
 
 	public enum Query
 	{
@@ -39,8 +39,24 @@ public final class NativeSteelCondition implements ICondition
 		/** Native steel ore generation is active. */
 		NATIVE_ORE,
 		/** A steel ingot exists at all (native fallback or any foreign provider). */
-		STEEL_AVAILABLE
+		STEEL_AVAILABLE;
+
+		/** The lowercase form written in JSON, unchanged from 1.20.1 so shipped condition files still parse. */
+		public String getSerializedName()
+		{
+			return this.name().toLowerCase(Locale.ROOT);
+		}
+
+		public static final Codec<Query> CODEC = Codec.STRING.xmap(
+			raw -> Query.valueOf(raw.toUpperCase(Locale.ROOT)), Query::getSerializedName);
 	}
+
+	// Forge's IConditionSerializer is gone: a condition now carries its own MapCodec, registered by id in
+	// NeoForgeRegistries.Keys.CONDITION_CODECS (LocksConditions). The JSON field name and accepted values are
+	// unchanged.
+	public static final MapCodec<NativeSteelCondition> CODEC = RecordCodecBuilder.mapCodec(inst -> inst.group(
+		Query.CODEC.fieldOf("query").forGetter(c -> c.query)
+	).apply(inst, NativeSteelCondition::new));
 
 	private final Query query;
 
@@ -50,9 +66,9 @@ public final class NativeSteelCondition implements ICondition
 	}
 
 	@Override
-	public ResourceLocation getID()
+	public MapCodec<? extends ICondition> codec()
 	{
-		return NAME;
+		return CODEC;
 	}
 
 	@Override
@@ -94,39 +110,6 @@ public final class NativeSteelCondition implements ICondition
 	@Override
 	public String toString()
 	{
-		return "locks:steel(" + query.name().toLowerCase(Locale.ROOT) + ")";
-	}
-
-	public static final class Serializer implements IConditionSerializer<NativeSteelCondition>
-	{
-		public static final Serializer INSTANCE = new Serializer();
-
-		@Override
-		public void write(JsonObject json, NativeSteelCondition value)
-		{
-			json.addProperty("query", value.query.name().toLowerCase(Locale.ROOT));
-		}
-
-		@Override
-		public NativeSteelCondition read(JsonObject json)
-		{
-			String raw = GsonHelper.getAsString(json, "query");
-			Query query;
-			try
-			{
-				query = Query.valueOf(raw.toUpperCase(Locale.ROOT));
-			}
-			catch (IllegalArgumentException e)
-			{
-				throw new com.google.gson.JsonSyntaxException("Unknown locks:steel condition query '" + raw + "'");
-			}
-			return new NativeSteelCondition(query);
-		}
-
-		@Override
-		public ResourceLocation getID()
-		{
-			return NAME;
-		}
+		return "locks:steel(" + query.getSerializedName() + ")";
 	}
 }

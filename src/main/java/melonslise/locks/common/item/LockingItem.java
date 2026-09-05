@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.OptionalInt;
 
 import melonslise.locks.Locks;
+import melonslise.locks.common.config.LocksServerConfig;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
@@ -78,9 +79,7 @@ public class LockingItem extends Item
 	@Override
 	public void appendHoverText(ItemStack stack, TooltipContext ctx, List<Component> lines, TooltipFlag flag)
 	{
-		// Phase 6: restore LocksServerConfig.HIDE_LOCK_ID.get(). Hard-coded to the 1.20.1 config default (false)
-		// while LocksConfig is parked.
-		boolean hideLockId = false;
+		boolean hideLockId = LocksServerConfig.HIDE_LOCK_ID.get();
 		OptionalInt id = readId(stack);
 		if(!hideLockId && id.isPresent())
 			lines.add(Component.translatable(Locks.ID + ".tooltip.id", ItemAttributeModifiers.ATTRIBUTE_MODIFIER_FORMAT.format(id.getAsInt())).withStyle(ChatFormatting.DARK_GREEN));

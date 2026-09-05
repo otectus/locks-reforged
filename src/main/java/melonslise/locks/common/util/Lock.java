@@ -94,14 +94,7 @@ public class Lock extends Observable
 		byte[] combo = new byte[length];
 		for(byte a = 0; a < length; ++a)
 			combo[a] = a;
-		// Phase 6: restore LocksUtil.shuffle(combo, this.rng) — inlined verbatim while LocksUtil is parked.
-		for (int a = combo.length - 1; a > 0; --a)
-		{
-			int index = this.rng.nextInt(a + 1);
-			byte temp = combo[index];
-			combo[index] = combo[a];
-			combo[a] = temp;
-		}
+		LocksUtil.shuffle(combo, this.rng);
 		return combo;
 	}
 

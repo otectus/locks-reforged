@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import melonslise.locks.Locks;
+import melonslise.locks.common.config.LocksServerConfig;
 import melonslise.locks.common.network.LocksSync;
 import melonslise.locks.common.network.toclient.AddLockablePayload;
 import melonslise.locks.common.network.toclient.AddLockableToChunkPayload;
@@ -139,7 +140,7 @@ public class LockableHandler implements Observer
 
 	public boolean add(Lockable lkb)
 	{
-		if(lkb.bb.volume() > maxLockableVolume())
+		if(lkb.bb.volume() > LocksServerConfig.MAX_LOCKABLE_VOLUME.get())
 			return false;
 		List<LevelChunk> chs = lkb.bb.<LevelChunk>containedChunksTo((x, z) ->
 		{
@@ -294,9 +295,9 @@ public class LockableHandler implements Observer
 		});
 	}
 
-	// Phase 6/8: §68/§102 replace this Observable chain with explicit markDirty/update calls from
-	// LocksUtil.setLocked. That mutation API is still parked (Phase 6) and the client renderer that also listens
-	// (Phase 8) has not moved back, so the observer stays for now and the wiring is judged in one place later.
+	// Phase 8: §68/§102 replace this Observable chain with explicit markDirty/update calls from
+	// LocksUtil.setLocked. The client renderer listens to the same chain and has not moved back yet, so the
+	// observer stays until both sides can be rewired in one place.
 	@Override
 	public void update(Observable o, Object arg)
 	{
@@ -306,13 +307,6 @@ public class LockableHandler implements Observer
 		// Persist the state change across ALL occupied chunks, not just whichever one triggered it.
 		this.markDirty(lockable);
 		this.syncUpdate(lockable);
-	}
-
-	// Phase 6: restore LocksServerConfig.MAX_LOCKABLE_VOLUME.get(). Hard-coded to the 1.20.1 config default while
-	// LocksConfig is parked.
-	private static int maxLockableVolume()
-	{
-		return 6;
 	}
 
 	// Server-side client sync. Every one of these also drops the cached block capabilities over the lockable, so the
