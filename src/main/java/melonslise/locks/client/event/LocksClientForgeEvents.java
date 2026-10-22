@@ -54,6 +54,12 @@ import net.minecraftforge.fml.common.Mod;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import melonslise.locks.common.enchantment.EnchantmentPolicy;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.world.item.Items;
+import net.minecraftforge.event.entity.player.ItemTooltipEvent;
 
 @Mod.EventBusSubscriber(modid = Locks.ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class LocksClientForgeEvents
@@ -131,10 +137,37 @@ public final class LocksClientForgeEvents
 	private static ItemStack cachedEnchantStack;
 	private static Set<String> cachedEnchantNames;
 
+	public static final String DISABLED_ENCHANTMENTS_KEY = Locks.ID + ".tooltip.disabled_enchantments";
+
+	/**
+	 * Explains, without touching the stack, which of its Locks Reforged enchantments this server has disabled: the
+	 * enchantment stays in the NBT and works again if re-enabled, it just does nothing here. Books included. Reads the
+	 * policy the server synced to this client, so it is presentation only — never used for any server decision.
+	 */
+	@SubscribeEvent
+	public static void onItemTooltip(ItemTooltipEvent e)
+	{
+		ItemStack stack = e.getItemStack();
+		if(stack.isEmpty() || (!stack.isEnchanted() && !stack.is(Items.ENCHANTED_BOOK)))
+			return;
+		MutableComponent names = null;
+		for(Enchantment enchantment : EnchantmentHelper.getEnchantments(stack).keySet())
+		{
+			if(!EnchantmentPolicy.isLocksEnchantment(enchantment) || EnchantmentPolicy.isEnabled(enchantment))
+				continue;
+			Component name = Component.translatable(enchantment.getDescriptionId());
+			names = names == null ? Component.empty().append(name) : names.append(", ").append(name);
+		}
+		if(names != null)
+			e.getToolTip().add(Component.translatable(DISABLED_ENCHANTMENTS_KEY, names).withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC));
+	}
+
 	private static List<Component> filterEnchantmentLines(ItemStack stack, List<Component> lines)
 	{
 		if(!LocksServerConfig.HIDE_HUD_ENCHANTMENTS.get())
 			return lines;
+		// The disabled-enchantment note names enchantments too, so it is hidden along with them.
+		lines.removeIf(line -> line.getContents() instanceof TranslatableContents tc && DISABLED_ENCHANTMENTS_KEY.equals(tc.getKey()));
 		Set<String> enchantNames;
 		if(stack == cachedEnchantStack && cachedEnchantNames != null)
 		{

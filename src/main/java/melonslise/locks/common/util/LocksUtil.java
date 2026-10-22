@@ -8,34 +8,31 @@ import net.minecraft.util.RandomSource;
 
 import javax.annotation.Nullable;
 
-import melonslise.locks.common.config.LocksConfig;
-import melonslise.locks.common.config.LocksServerConfig;
+import melonslise.locks.common.enchantment.EnchantmentPolicy;
 import melonslise.locks.common.init.LocksCapabilities;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import melonslise.locks.common.init.LocksEnchantments;
 import melonslise.locks.common.item.LockItem;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.LevelAccessor;
-import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.AttachFace;
-import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.core.Direction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.core.Vec3i;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Mirror;
-import net.minecraft.world.level.block.Rotation;
-import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
-import net.minecraftforge.fml.ModList;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.TrapDoorBlock;
+import melonslise.locks.mixin.ChestHandlerAccessor;
+import melonslise.locks.mixin.ContainerHandlerAccessor;
+import net.minecraftforge.common.util.LazyOptional;
 
 public final class LocksUtil
 {
@@ -129,9 +126,7 @@ public final class LocksUtil
 	// interaction handler, break protection and the Carry On compat, so the three cannot drift.
 	public static boolean ownsAwareness(Lockable lockable, Player player)
 	{
-		if(!LocksServerConfig.ENABLE_AWARENESS.get())
-			return false;
-		if(EnchantmentHelper.getItemEnchantmentLevel(LocksEnchantments.AWARENESS.get(), lockable.stack) <= 0)
+		if(EnchantmentPolicy.level(LocksEnchantments.AWARENESS, lockable.stack) <= 0)
 			return false;
 		java.util.UUID owner = LockItem.getOwner(lockable.stack);
 		return owner != null && owner.equals(player.getUUID());
@@ -149,7 +144,7 @@ public final class LocksUtil
 		return intersecting(world, pos).anyMatch(lkb -> lkb.lock.isLocked() && !ownsAwareness(lkb, player));
 	}
 
-	// Physically closes every open door inside bb. Server-side only.
+	// Physically closes every open door inside bb and returns how many door leaves it closed. Server-side only.
 	//
 	// Kept separate from setLocked, and called on EVERY lock-to-locked request rather than only on a
 	// state transition, because Lock#setLocked is idempotent: a lock that already reports locked fires
@@ -165,7 +160,40 @@ public final class LocksUtil
 	// one half updates the other via updateShape, after which the loop sees it closed and no-ops, so the
 	// sound plays once. Changing only the OPEN property keeps the same Block, so ServerLevelMixin's
 	// sendBlockUpdated hook early-returns and the lock is not popped.
-	public static void closeDoors(Level world, Cuboid6i bb, @Nullable Entity source)
+	//
+	// POWERED is cleared as well. A locked door hears no redstone (LevelMixin), so if it kept POWERED=true the unlock
+	// below would see "power unchanged" and leave a powered door shut until the power was toggled. With POWERED false
+	// the re-evaluation on unlock gives exactly vanilla's response to whatever power is present by then.
+	public static int closeDoors(Level world, Cuboid6i bb, @Nullable Entity source)
+	{
+		if(world.isClientSide)
+			return 0;
+		int closed = 0;
+		for(BlockPos pos : bb.getContainedPos())
+		{
+			if(!world.hasChunkAt(pos))
+				continue;
+			BlockPos at = pos.immutable();
+			BlockState state = world.getBlockState(at);
+			if(!(state.getBlock() instanceof DoorBlock door))
+				continue;
+			if(state.getValue(DoorBlock.OPEN))
+			{
+				door.setOpen(source, world, state, at, false);
+				++closed;
+				state = world.getBlockState(at);
+			}
+			if(state.is(door) && state.getValue(DoorBlock.POWERED))
+				world.setBlock(at, state.setValue(DoorBlock.POWERED, false), Block.UPDATE_CLIENTS | Block.UPDATE_IMMEDIATE);
+		}
+		return closed;
+	}
+
+	// After an unlock, lets doors, trapdoors and fence gates inside bb react to the redstone they could not hear while
+	// locked, exactly as vanilla would to a neighbour change: a powered door opens, an unpowered one stays as it is.
+	// Unlocking itself never forces anything open. AIR is passed as the source because DoorBlock ignores updates whose
+	// source is a door. Server-side only, and never loads a chunk.
+	public static void refreshRedstone(Level world, Cuboid6i bb)
 	{
 		if(world.isClientSide)
 			return;
@@ -173,10 +201,12 @@ public final class LocksUtil
 		{
 			if(!world.hasChunkAt(pos))
 				continue;
-			BlockState state = world.getBlockState(pos);
-			if(!(state.getBlock() instanceof DoorBlock door) || !state.getValue(DoorBlock.OPEN))
-				continue;
-			door.setOpen(source, world, state, pos.immutable(), false);
+			Block block = world.getBlockState(pos).getBlock();
+			if(block instanceof DoorBlock || block instanceof TrapDoorBlock || block instanceof FenceGateBlock)
+			{
+				BlockPos at = pos.immutable();
+				world.neighborChanged(at, Blocks.AIR, at);
+			}
 		}
 	}
 
@@ -185,12 +215,48 @@ public final class LocksUtil
 	//
 	// Closes before flipping the lock so no client ever observes locked + open, not even for a tick.
 	// Deliberately does not play a sound (each caller owns its own) or resolve loot tables (that stays
-	// tied to a real locked-to-unlocked transition at the call sites that own it).
-	public static void setLocked(Level world, Lockable lockable, boolean locked, @Nullable Entity source)
+	// tied to a real locked-to-unlocked transition at the call sites that own it). source may be null for the console,
+	// command blocks and functions. Returns how many door leaves it physically closed.
+	public static int setLocked(Level world, Lockable lockable, boolean locked, @Nullable Entity source)
 	{
-		if(locked)
-			closeDoors(world, lockable.bb, source);
+		int closed = locked ? closeDoors(world, lockable.bb, source) : 0;
+		boolean wasLocked = lockable.lock.isLocked();
 		lockable.lock.setLocked(locked);
+		if(wasLocked && !locked)
+			refreshRedstone(world, lockable.bb);
+		else if(!wasLocked && locked)
+			revokeCachedHandlers(world, lockable.bb);
+		return closed;
+	}
+
+	// The locked-container capability veto only answers NEW lookups. A pipe or other mod that fetched a container's
+	// item handler while it was unlocked and kept the LazyOptional would otherwise keep moving items through it. On
+	// locking, the container's own item-handler optional is invalidated (well-behaved holders drop it) and replaced
+	// by a fresh one, so every later lookup goes through the veto and, once unlocked, simply works again. Only the
+	// item-handler optional is touched; other capabilities on the block entity are left alone. Server-side only,
+	// never loads a chunk. A mod that cached the resolved handler object itself, not the optional, is out of reach.
+	public static void revokeCachedHandlers(Level world, Cuboid6i bb)
+	{
+		if(world.isClientSide)
+			return;
+		for(BlockPos pos : bb.getContainedPos())
+		{
+			if(!world.hasChunkAt(pos))
+				continue;
+			BlockEntity be = world.getBlockEntity(pos);
+			if(be == null || be.isRemoved())
+				continue;
+			if(be instanceof ChestHandlerAccessor chest && chest.locks$getChestHandler() != null)
+			{
+				chest.locks$getChestHandler().invalidate();
+				chest.locks$setChestHandler(null);
+			}
+			if(be instanceof ContainerHandlerAccessor container)
+			{
+				container.locks$getItemHandler().invalidate();
+				container.locks$setItemHandler(LazyOptional.of(container::locks$createUnSidedHandler));
+			}
+		}
 	}
 
 	public static void resolveLootTables(Level level, Lockable lockable, Player player)
@@ -208,49 +274,5 @@ public final class LocksUtil
 			if(be instanceof RandomizableContainerBlockEntity container && container.lootTable != null)
 				container.unpackLootTable(player);
 		}
-	}
-
-	// Single source of truth for "what lock goes on this chest", shared by worldgen
-	// (LockChestsFeature) and the Respawning Structures compat hook. Returns a ready-to-register
-	// Lockable for the chest at pos, or null if it shouldn't be locked (not a valid lootable chest,
-	// failed the generation chance, the right half of a double chest, or no lock tier matched).
-	// access is used for block/block-entity lookups; level provides the lockable handler + server.
-	public static Lockable createChestLockable(LevelAccessor access, Level level, BlockPos pos, RandomSource rng)
-	{
-		BlockState state = access.getBlockState(pos);
-		if(!state.hasProperty(ChestBlock.TYPE))
-			return null;
-		boolean lootr = ModList.get().isLoaded("lootr");
-		// The right half of a double chest is covered by the left half's lockable, so skip it
-		// (unless Lootr is present, where each half is an independent single chest)
-		if(state.getValue(ChestBlock.TYPE) == ChestType.RIGHT && !lootr)
-			return null;
-		BlockEntity be = access.getBlockEntity(pos);
-		if(!(be instanceof RandomizableContainerBlockEntity container) || container.lootTable == null)
-			return null;
-
-		if(!chance(rng, LocksConfig.GENERATION_CHANCE.get()))
-			return null;
-
-		ItemStack stack = ItemStack.EMPTY;
-		boolean usedLootScaling = false;
-		if(LocksConfig.LOOT_SCALED_LOCKS.get())
-		{
-			double lootValue = LootValueCalculator.getLootValue(level.getServer(), container.lootTable);
-			if(!Double.isNaN(lootValue))
-			{
-				stack = LocksConfig.getLockForLootValue(lootValue, rng);
-				usedLootScaling = true;
-			}
-		}
-		if(!usedLootScaling)
-			stack = LocksConfig.getRandomLock(rng);
-
-		// When loot-scaled locks are enabled and the loot value is below all tier thresholds, skip this chest
-		if(stack.isEmpty())
-			return null;
-
-		BlockPos pos1 = state.getValue(ChestBlock.TYPE) == ChestType.SINGLE || lootr ? pos : pos.relative(ChestBlock.getConnectedDirection(state));
-		return new Lockable(new Cuboid6i(pos, pos1), Lock.from(stack), Transform.fromDirection(state.getValue(ChestBlock.FACING), Direction.NORTH), stack, level);
 	}
 }

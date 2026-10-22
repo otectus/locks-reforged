@@ -3,7 +3,7 @@
 ## Quick Reference
 - **Mod ID**: `locks`
 - **Package**: `melonslise.locks` (original author's package, NOT com.otectus)
-- **Version**: 1.7.4
+- **Version**: `mod_version` in `gradle.properties` (do not repeat it here)
 - **MC**: 1.20.1 | **Forge**: 47.2.0 | **Java**: 17
 - **Mappings**: Official
 - **License**: CC BY-NC 3.0 (Attribution-NonCommercial)
@@ -22,12 +22,12 @@ Universal lock system for Minecraft. Locks can be dynamically attached to multip
 ```
 src/main/java/melonslise/locks/
   ├── client/      — rendering, GUI, key bindings
-  ├── common/      — items, blocks, capabilities, network, events
-  └── mixin/       — 16 mixins (chunk, level, door, piston, explosion, etc.)
+  ├── common/      — items, blocks, capabilities, network, events, command (/locks), service (lock mutation, target geometry), enchantment (policy), worldgen
+  └── mixin/       — 26 mixins incl. 3 accessors (chunk, level, door, piston, explosion, enchanting, anvil, menus, etc.)
 src/main/resources/
   ├── META-INF/mods.toml
   ├── META-INF/accesstransformer.cfg  — ATs for Frustum, LevelRenderer, GameRenderer, VillagerTrades, PistonStructureResolver, Explosion, loot tables
-  ├── locks.mixins.json               — 16 mixins (15 common + 1 client); the ONLY manifest the build packages
+  ├── locks.mixins.json               — 26 entries (25 common + 1 client); the ONLY manifest the build packages
   └── assets/locks/, data/locks/
 source-1.16.5/   — archived original source (porting reference)
 ```

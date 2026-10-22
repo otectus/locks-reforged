@@ -18,6 +18,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.config.ModConfigEvent;
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
+import melonslise.locks.common.enchantment.EnchantmentPolicy;
 
 @Mod.EventBusSubscriber(modid = Locks.ID, bus = Mod.EventBusSubscriber.Bus.MOD)
 public final class LocksModEvents
@@ -44,16 +45,29 @@ public final class LocksModEvents
 		event.register(ISelection.class);
 	}
 
+	// Fires for Loading, Reloading (file edits, and the copy a client receives from the server it joins) and Unloading.
+	// /reload does not re-read TOML files: it only rebuilds datapack state.
 	@SubscribeEvent
 	public static void onConfigLoad(ModConfigEvent e)
 	{
-		if(e.getConfig().getSpec() == LocksConfig.SPEC)
+		boolean unloading = e instanceof ModConfigEvent.Unloading;
+		if(e.getConfig().getSpec() == LocksConfig.SPEC && !unloading)
 		{
 			LocksConfig.init();
 			if (LockTypeRegistry.isLoaded())
 				LockTypeRegistry.resetStats();
 		}
 		if(e.getConfig().getSpec() == LocksServerConfig.SPEC)
+		{
+			if(unloading)
+			{
+				// The world closed or the client left the server: never let its enchantment policy leak into the
+				// next world opened in this session.
+				EnchantmentPolicy.reset();
+				return;
+			}
 			LocksServerConfig.init();
+			EnchantmentPolicy.rebuildFromConfig();
+		}
 	}
 }

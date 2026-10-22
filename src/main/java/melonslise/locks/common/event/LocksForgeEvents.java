@@ -14,6 +14,7 @@ import melonslise.locks.common.capability.ILockableStorage;
 import melonslise.locks.common.capability.ISelection;
 import melonslise.locks.common.compat.CarryOnCompat;
 import melonslise.locks.common.compat.CuriosHelper;
+import melonslise.locks.common.enchantment.EnchantmentPolicy;
 import melonslise.locks.common.init.LocksEnchantments;
 import melonslise.locks.common.config.LocksClientConfig;
 import melonslise.locks.common.config.LocksServerConfig;
@@ -91,6 +92,17 @@ import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.network.NetworkHooks;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.server.ServerLifecycleHooks;
+import melonslise.locks.common.command.LocksCommands;
+import net.minecraftforge.event.RegisterCommandsEvent;
+import melonslise.locks.common.enchantment.LockOfferListing;
+import melonslise.locks.common.util.ILockableProvider;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.chunk.ImposterProtoChunk;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraftforge.event.entity.living.LivingDestroyBlockEvent;
+import net.minecraftforge.event.level.ChunkDataEvent;
 
 @Mod.EventBusSubscriber(modid = Locks.ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class LocksForgeEvents
@@ -132,6 +144,12 @@ public final class LocksForgeEvents
 	public static void addReloadListeners(AddReloadListenerEvent e)
 	{
 		e.addListener(new LockStatsReloadListener());
+	}
+
+	@SubscribeEvent
+	public static void registerCommands(RegisterCommandsEvent e)
+	{
+		LocksCommands.register(e.getDispatcher());
 	}
 
 	@SubscribeEvent
@@ -299,9 +317,11 @@ public final class LocksForgeEvents
 		}
 		if(locks)
 		{
-			generic.add(new VillagerTrades.EnchantedItemForEmeralds(LocksItems.STEEL_LOCK.get(), 16, 4, 1));
-			rare.add(new VillagerTrades.EnchantedItemForEmeralds(LocksItems.DIAMOND_LOCK.get(), 28, 4, 1));
-			rare.add(new VillagerTrades.EnchantedItemForEmeralds(LocksItems.NETHERITE_LOCK.get(), 40, 4, 1));
+			// Same costs, uses and XP as the previous EnchantedItemForEmeralds offers; enchantment now follows the
+			// wandering_trader_locks acquisition settings, and an unenchanted lock is sold at its base price.
+			generic.add(new LockOfferListing(LocksItems.STEEL_LOCK.get(), 16, 4, 1));
+			rare.add(new LockOfferListing(LocksItems.DIAMOND_LOCK.get(), 28, 4, 1));
+			rare.add(new LockOfferListing(LocksItems.NETHERITE_LOCK.get(), 40, 4, 1));
 		}
 		if(mechs)
 			rare.add(new VillagerTrades.ItemsForEmeralds(LocksItems.STEEL_LOCK_MECHANISM.get(), 6, 1, 4, 1));
@@ -340,6 +360,66 @@ public final class LocksForgeEvents
 				return;
 			handler.registerChunkStorage(ch, storage, false);
 		});
+	}
+
+	// Generated locks queued on a chunk that is still being generated live only in memory until that chunk is promoted
+	// to a full chunk. If the server stops (or the chunk is evicted and saved) in between, they are written into the
+	// proto chunk's save data and restored with it, so a world never loses a lock it already rolled.
+	private static final String KEY_PENDING_LOCKABLES = Locks.ID + ":PendingLockables";
+
+	@SubscribeEvent
+	public static void onChunkDataSave(ChunkDataEvent.Save e)
+	{
+		if(!(e.getChunk() instanceof ProtoChunk proto) || proto instanceof ImposterProtoChunk)
+			return;
+		List<Lockable> pending = ((ILockableProvider) proto).getLockables();
+		ListTag list = new ListTag();
+		synchronized(pending)
+		{
+			for(Lockable lkb : pending)
+				list.add(Lockable.toNbt(lkb));
+		}
+		if(!list.isEmpty())
+			e.getData().put(KEY_PENDING_LOCKABLES, list);
+	}
+
+	@SubscribeEvent
+	public static void onChunkDataLoad(ChunkDataEvent.Load e)
+	{
+		if(!(e.getChunk() instanceof ProtoChunk proto) || proto instanceof ImposterProtoChunk)
+			return;
+		if(!e.getData().contains(KEY_PENDING_LOCKABLES, Tag.TAG_LIST))
+			return;
+		ListTag list = e.getData().getList(KEY_PENDING_LOCKABLES, Tag.TAG_COMPOUND);
+		List<Lockable> pending = ((ILockableProvider) proto).getLockables();
+		for(int a = 0; a < list.size(); ++a)
+		{
+			try
+			{
+				Lockable lkb = Lockable.fromNbt(list.getCompound(a));
+				if(lkb.bb.volume() > 0 && !lkb.stack.isEmpty())
+					pending.add(lkb);
+			}
+			catch(Exception ex)
+			{
+				Locks.LOGGER.warn("Skipping a malformed pending generated lock in chunk {}: {}", proto.getPos(), ex.toString());
+			}
+		}
+	}
+
+	// Zombies (BreakDoorGoal) ask ForgeHooks#canEntityDestroy before they start breaking a door, which posts this
+	// event. Narrow on purpose: doors only, only while a lock there is locked, and only with Protect Lockables on —
+	// the same policy that stops players breaking locked blocks. Unprotected doors behave exactly as vanilla.
+	@SubscribeEvent
+	public static void onMobDestroyBlock(LivingDestroyBlockEvent e)
+	{
+		if(!(e.getState().getBlock() instanceof DoorBlock))
+			return;
+		Level level = e.getEntity().level();
+		if(level.isClientSide || !LocksServerConfig.PROTECT_LOCKABLES.get())
+			return;
+		if(LocksUtil.locked(level, e.getPos()))
+			e.setCanceled(true);
 	}
 
 	@SubscribeEvent
@@ -465,7 +545,7 @@ public final class LocksForgeEvents
 				}
 				else
 				{
-					int autoPick = LocksServerConfig.ENABLE_AUTO_PICK.get() ? EnchantmentHelper.getItemEnchantmentLevel(LocksEnchantments.AUTO_PICK.get(), lkb.stack) : 0;
+					int autoPick = EnchantmentPolicy.level(LocksEnchantments.AUTO_PICK, lkb.stack);
 					if(autoPick > 0 && !world.isClientSide && world.getRandom().nextFloat() < autoPick * 0.10f)
 					{
 						// Auto-Pick triggered: instant unlock without minigame
@@ -654,7 +734,7 @@ public final class LocksForgeEvents
 						// Optional theft punishment: shock the player for interacting with a locked block without a key (off by default)
 						ShockingHelper.tryShock(player, lkb.stack, Vec3.atCenterOf(pos), ShockingHelper.Trigger.UNAUTHORIZED_INTERACTION);
 						boolean keyBlank = stack.getItem() == LocksItems.KEY_BLANK.get();
-						if(!LocksServerConfig.ENABLE_SILENT.get() || EnchantmentHelper.getItemEnchantmentLevel(LocksEnchantments.SILENT.get(), lkb.stack) == 0)
+						if(EnchantmentPolicy.level(LocksEnchantments.SILENT, lkb.stack) == 0)
 						{
 							world.playSound(player, pos, LocksSoundEvents.LOCK_RATTLE.get(), SoundSource.BLOCKS, 1f, 1f);
 							if(world.isClientSide && !keyBlank && LocksClientConfig.DEAF_MODE.get())

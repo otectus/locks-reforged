@@ -4,13 +4,13 @@ import java.util.List;
 
 import melonslise.locks.Locks;
 import melonslise.locks.common.config.LocksServerConfig;
+import melonslise.locks.common.enchantment.EnchantmentPolicy;
 import melonslise.locks.common.init.LocksEnchantments;
 import melonslise.locks.common.init.LocksTagHelper;
 import melonslise.locks.common.init.LockTypeRegistry;
 import melonslise.locks.common.util.Lockable;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.TooltipFlag;
-import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -54,16 +54,15 @@ public class LockPickItem extends Item
 	public static boolean canPick(ItemStack stack, int cmp)
 	{
 		float strength = getStrength(stack);
-		if(LocksServerConfig.ENABLE_ATTUNEMENT.get())
-			strength += EnchantmentHelper.getItemEnchantmentLevel(LocksEnchantments.ATTUNEMENT.get(), stack)
-				* (float) (double) LocksServerConfig.ATTUNEMENT_STRENGTH_PER_LEVEL.get();
+		int attunement = EnchantmentPolicy.level(LocksEnchantments.ATTUNEMENT, stack);
+		if(attunement > 0)
+			strength += attunement * (float) (double) LocksServerConfig.ATTUNEMENT_STRENGTH_PER_LEVEL.get();
 		return strength > cmp * 0.25f;
 	}
 
 	public static boolean canPick(ItemStack stack, Lockable lkb)
 	{
-		return canPick(stack, LocksServerConfig.ENABLE_COMPLEXITY.get()
-			? EnchantmentHelper.getItemEnchantmentLevel(LocksEnchantments.COMPLEXITY.get(), lkb.stack) : 0);
+		return canPick(stack, EnchantmentPolicy.level(LocksEnchantments.COMPLEXITY, lkb.stack));
 	}
 
 	// Every pick tier carries durability as of 1.7.3, so this is no longer netherite-only. A definition

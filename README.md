@@ -17,14 +17,17 @@ This port preserves the original mod's license: **Attribution-NonCommercial 3.0 
 
 ## About This Port
 
-The original Locks mod was built for Minecraft 1.16.5 (Forge 36.x). This port updates it to Minecraft 1.20.1 (Forge 47.x) while preserving all original gameplay mechanics, item IDs, config keys, and network protocol.
+The original Locks mod was built for Minecraft 1.16.5 (Forge 36.x). This port updates it to Minecraft 1.20.1 (Forge 47.x) while preserving the original gameplay mechanics, item IDs and config keys. The network protocol has changed since the original (it is currently `4`, set in `LocksNetwork`), so clients and servers must run compatible Locks Reforged builds.
 
-**Version:** 1.7.3 | **Minecraft:** 1.20.1 | **Forge:** 47.2.0+ | **Java:** 17
+**Version:** `mod_version` in [`gradle.properties`](gradle.properties) | **Minecraft:** 1.20.1 | **Forge:** 47.2.0+ | **Java:** 17
 
 ## Features
 
 ### Universal Lock System
 Locks can be dynamically attached to **any** block in the game -- not just chests. This includes doors, trapdoors, furnaces, dispensers, hoppers, and blocks from other mods. Locks are spatial, meaning a single lock can cover multiple blocks at once.
+
+### Lock Administration Commands
+Operators, the server console, command blocks and datapack functions can manage locks by coordinates with `/locks` (permission level 2): relock a lock with its old combination or a fresh one, unlock it, query or inspect it, relock every lock inside an arena box, and recreate a removed lock with `ensure`. Commands work on loaded chunks only, check everything before changing anything, and return integer results for `execute store`. A relock also ends any lock-picking attempt on that lock and closes open chest or barrel screens. See the [administration guide](docs/ADMINISTRATION.md) and the runnable [arena reset example datapack](examples/arena_reset_datapack/README.md).
 
 ### Data-Driven Locks & Lock Picks
 All lock and lock pick types are defined via JSON files, making it easy to add custom items or tweak stats without touching code. The mod ships with seven default tiers of each (Wood through Netherite), but you can add your own through the config folder or override stats via datapacks.
@@ -117,12 +120,14 @@ Locks define resistance; lock picks define technique. **Lock enchantments** go o
 | **Quiet Hand** | I | Reduces the sound of failed pin attempts |
 | **Last Catch** | I | ~20% chance that a wrong pin costs no durability at all. Incompatible with Finesse |
 
-Lock picks are enchantable at the enchanting table (see the `enchantment_value` field below). Each enchantment can be individually enabled — and its effect tuned — in the server config.
+Lock picks are enchantable at the enchanting table (see the `enchantment_value` field below). Each enchantment can be individually enabled — and its effect tuned — in the server config, and `Enable Locks Enchantments` switches all twelve off at once. A disabled enchantment does nothing anywhere and is never randomly acquired, but stays on existing items and works again once re-enabled. How often each enchantment appears can be tuned per source (enchanting table, random loot, librarian books, wandering-trader locks, generated locks) without changing any effect; see [Enchantment controls](docs/ADMINISTRATION.md#enchantment-controls).
 
 ### World Generation
 Generated chests can spawn with a lock whose tier is chosen by **loot value** — the richer a chest's loot table, the stronger its lock. Chests whose loot value falls **below the lowest configured threshold receive no lock at all**, while very valuable chests can receive diamond or netherite locks. The estimator weighs item rarity, enchantments, and stack counts (with sub-linear scaling so bulk common items don't inflate value) and supports per-item value overrides for materials like diamonds and netherite that are valuable despite a common rarity. The whole system can be switched to random weighted selection in the common config.
 
 > **Can I make diamond/netherite locks appear only on high-value chests?** Yes — raise the upper **Loot Value Tiers** so only the richest loot reaches them, and raise the lowest threshold so poor chests get no lock. See [Configuration](#high-value-chest-locks-diamondnetherite) for a worked example.
+
+**Barrels and doors.** Naturally generated loot barrels receive locks by default, valued the same way as chests. Doors inside generated structures can receive locks too, but that is **off by default**, because it can shut players without lock picks out of village houses; when enabled, each door leaf gets at most one lock covering both halves. Generation can be limited by dimension, loot table, structure and the `locks:generation_blacklist` block tag. These settings only affect newly generated chunks: existing worlds are never rescanned. See [Generated locks](docs/ADMINISTRATION.md#generated-locks-chests-barrels-and-doors).
 
 ### Villager & Wandering Trader Integration
 A configurable villager profession (default toolsmith) sells lock picks and lock mechanisms, and the wandering trader offers lock picks and enchanted locks. Every category — lock picks, locks, and mechanisms — can be toggled independently in the server config, so you can disable easy lock picks while still selling locks. Villager lock sales (early-game wood/copper/iron locks) are available as an opt-in.
@@ -132,8 +137,10 @@ Lock picks and lock mechanisms can be found in dungeon, temple, and other struct
 
 ### Protection Features
 - Locked doors cannot be opened by villagers or other door-opening AI — including on a lock's own owner's door, which stays shut to them
-- Locked blocks resist redstone activation
-- Locked containers block hopper extraction
+- Locked doors cannot be broken by zombies while `Protect Lockables` is on
+- Locked blocks resist redstone activation; unlocking a door lets it react to its redstone normally again
+- Locked containers block hopper extraction, and locking a container revokes item handlers other mods cached while it was unlocked
+- Locking a chest or barrel closes the screens of anyone who has it open (their cursor item is returned), and stale clicks from those screens are refused
 - Locked blocks resist piston movement
 - Locked blocks resist explosion damage
 - Configurable break protection for locked blocks
@@ -231,8 +238,9 @@ A lock's `pick_wear` **can** be overridden this way, because it is read fresh on
 ## Configuration
 
 ### Common Config (`locks-common.toml`)
-- **Lock Generation Chance** -- Chance (0.0–1.0) that a generated chest receives a lock. Default 1.0 (every chest); lower it to skip some
-- **Generation Enchant Chance** -- Probability of generated locks being enchanted (default: 40%)
+- **Lock Generation Chance** -- Chance (0.0–1.0) that an eligible generated chest (and, unless overridden, barrel) receives a lock. Default 1.0; lower it to skip some
+- **Generation Enchant Chance** -- Probability of a generated lock attempting enchantment (default: 40%); which enchantments appear is set in the server config
+- **Generation Targets** -- Chest, barrel and door generation switches, barrel chance and loot-table rule, door chance, structure rules and lock pool, plus dimension and loot-table denylists. Barrels default on, doors off. See [Generated locks](docs/ADMINISTRATION.md#generated-locks-chests-barrels-and-doors)
 - **Generated Locks & Generated Lock Chances** -- Which locks generate and their relative weights (used when Loot-Scaled Locks is disabled)
 - **Randomize Loaded Locks** -- Whether to randomize lock combinations when loading them from structure files
 - **Loot-Scaled Locks** -- When enabled (default), lock tier is chosen from a chest's loot value instead of random weights. Configurable item value formula with rarity multipliers, enchantment bonuses, per-tier value thresholds (**Loot Value Tiers**), sub-linear stack count scaling, and per-item value overrides. Chests below the lowest tier threshold receive **no lock**
@@ -246,7 +254,9 @@ A lock's `pick_wear` **can** be overridden this way, because it is read fresh on
 - **Protect Lockables** -- Whether locked blocks are protected from being broken
 - **Max Lockable Volume / Lockable Blocks / Lockable Tags** -- What can be locked and how large a single lock may be
 - **Display** (Hide Lock ID / Hide HUD Enchantments / Hide HUD Tooltip) -- Tooltip and HUD visibility toggles
-- **Enchantment Toggles** -- Each of the 12 enchantments — 7 lock-side (Shocking, Sturdy, Complexity, Silent, Auto-Pick, Reinforced, Awareness) and 5 lock-pick-side (Finesse, Attunement, Grounded, Quiet Hand, Last Catch) — can be individually enabled or disabled, and the lock-pick enchantments' effects tuned, under the **Enchantments** section
+- **Enchantment Toggles** -- `Enable Locks Enchantments` (master) and each of the 12 enchantments — 7 lock-side (Shocking, Sturdy, Complexity, Silent, Auto-Pick, Reinforced, Awareness) and 5 lock-pick-side (Finesse, Attunement, Grounded, Quiet Hand, Last Catch) — can be enabled or disabled, and the lock-pick enchantments' effects tuned, under the **Enchantments** section
+- **Enchantment acquisition** (`[Enchantments.Acquisition]`) -- Per-source `Enabled` and `Appearance Multiplier`, per-enchantment `Acquisition Weight Multipliers`, and the wandering-trader `Lock Enchant Chance`. These change how often enchantments appear, never their effects
+- **Commands** (`[Commands]`) -- Budgets for `/locks area`: `Max Region Volume`, `Max Region Chunks`, `Max Affected Records`
 - **Shocking** subsection -- Tune Shocking damage and theft punishments (see below)
 - **Netherite Lockpick Unbreakable** -- When enabled, netherite lock picks never break during lock picking (default: false)
 - **Allow Itemless Lock Picking** -- When enabled, an empty main hand can play the lock picking minigame without a lock pick (default: false). Itemless attempts consume nothing, ignore Complexity, and reset progress on a wrong pin. Lock pick items, recipes, loot, trades and enchantments are untouched either way
@@ -282,7 +292,7 @@ Creative players are exempt. To make locks aggressively punish theft, enable the
 | `Villager.Villager Profession` | `minecraft:toolsmith` | Which profession offers lock trades |
 | `Wandering Trader.Enable Wandering Trader Trades` | true | Master switch for wanderer lock trades |
 | `Wandering Trader.Enable Wandering Trader Lockpick Trades` | true | Sell lock picks |
-| `Wandering Trader.Enable Wandering Trader Lock Trades` | true | Sell enchanted steel/diamond/netherite locks |
+| `Wandering Trader.Enable Wandering Trader Lock Trades` | true | Sell steel/diamond/netherite locks (enchanted per `Lock Enchant Chance` under `[Enchantments.Acquisition.wandering_trader_locks]`) |
 | `Wandering Trader.Enable Wandering Trader Lock Mechanism Trades` | true | Sell lock mechanisms |
 
 **To disable lock pick sales while keeping locks purchasable** (lock picks are powerful; locks help early-game chest protection): set `Enable Villager Lockpick Trades = false` and `Enable Villager Lock Trades = true` (and similarly `Enable Wandering Trader Lockpick Trades = false` while keeping `Enable Wandering Trader Lock Trades = true`). All default trades are unchanged when the config is left at defaults.
@@ -314,7 +324,7 @@ cd "Locks Reforged"
 # Build the mod JAR
 JAVA_HOME="/path/to/jdk-17" ./gradlew build
 
-# Output: build/libs/locks_reforged-1.7.3.jar
+# Output: build/libs/locks_reforged-<mod_version>.jar (mod_version is set in gradle.properties)
 
 # Run the development client
 JAVA_HOME="/path/to/jdk-17" ./gradlew runClient
@@ -323,7 +333,7 @@ JAVA_HOME="/path/to/jdk-17" ./gradlew runClient
 ## Installation
 
 1. Install [Minecraft Forge 1.20.1](https://files.minecraftforge.net/net/minecraftforge/forge/index_1.20.1.html) (47.2.0 or later)
-2. Download `locks_reforged-1.7.3.jar` from the releases
+2. Download the `locks_reforged-<version>.jar` for your version from the releases
 3. Place the JAR in your `.minecraft/mods/` folder
 4. Launch Minecraft with the Forge profile
 

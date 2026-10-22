@@ -48,7 +48,7 @@ public final class CarryOnCompat
 	{
 		carryOnLoaded = ModList.get().isLoaded("carryon");
 		curiosLoaded = ModList.get().isLoaded("curios");
-		adapterCompiled = classExists(ADAPTER_CLASS);
+		adapterCompiled = adapterPresent();
 		if (adapterCompiled && carryOnLoaded)
 			Locks.LOGGER.info("Carry On detected and the Locks adapter is present — locks will be carried with their blocks");
 		else if (carryOnLoaded)
@@ -57,18 +57,14 @@ public final class CarryOnCompat
 			Locks.LOGGER.debug("Carry On adapter compiled in, but Carry On is not installed");
 	}
 
-	private static boolean classExists(String name)
+	// Looks for the adapter's class file instead of loading the class. The adapter is a mixin class, and the mixin
+	// system refuses to load mixin classes directly, so the Class.forName probe used in 1.7.5 always failed and
+	// reported the adapter missing — which switched the whole Carry On integration off. A resource lookup loads
+	// nothing and is true exactly when the build compiled the adapter in.
+	private static boolean adapterPresent()
 	{
-		try
-		{
-			// Never initialize: the adapter is a mixin target class and must not be touched beyond its presence.
-			Class.forName(name, false, CarryOnCompat.class.getClassLoader());
-			return true;
-		}
-		catch (Throwable t)
-		{
-			return false;
-		}
+		String resource = ADAPTER_CLASS.replace('.', '/') + ".class";
+		return CarryOnCompat.class.getClassLoader().getResource(resource) != null;
 	}
 
 	public static boolean isCarryOnLoaded()

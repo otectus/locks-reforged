@@ -1,5 +1,51 @@
 # Locks Reforged Changelog
 
+## 1.8.0 — Forge 1.20.1
+
+### Coordinate commands for arenas, datapacks and the console
+
+- **New `/locks` command tree** (permission level 2; operators, the console, command blocks and datapack functions; no player needed): `relock <pos> [keep|reroll]`, `unlock <pos>`, `query <pos> <exists|locked|unlocked|count>`, `info <pos>`, `area relock|unlock|preview <from> <to>`, and `ensure <pos> <lock_item>`. Positions accept absolute, `~` and `^` coordinates in the source's dimension, so `execute in <dimension> run locks ...` works.
+- **Integer results for `execute store result`**: records changed, processed, counted or described. A zero is an ordinary result; errors such as unloaded chunks, positions outside the world, exceeded budgets or bad arguments fail the command, which `execute store success` records as 0. Records are counted by placed-record identity, never by key credential.
+- **Loaded chunks only, checked before anything changes.** Commands never load or generate chunks. Every chunk of a region, and every chunk a selected lock occupies, including the far half of a cross-chunk double chest, must be loaded, or the command names the missing chunk and changes nothing. Area commands only touch locks lying wholly inside the inclusive, order-independent region; `area preview` lists the ones crossing the edge. New `[Commands]` budgets: `Max Region Volume` (1,048,576), `Max Region Chunks` (64), `Max Affected Records` (1,024), each with a hard ceiling.
+- **`relock` keeps everything but the state**: the record, key credential, tier, pin count, owner and enchantments. `reroll` also gives the lock a new server-side combination from server entropy, never derived from public ids; one-pin locks keep their only combination. A redundant relock makes no sound and dirties no chunk.
+- **`ensure`** relocks an existing lock (which always wins), or creates one plain lock of a validated lock item on a single chest, a verified double chest, a barrel or a door leaf. It refuses partial overlaps, unloaded footprints and non-lockable blocks. A created lock has a new key credential: no command can restore a deleted lock's identity.
+- **Resets take effect on players mid-use.** Every explicit relock or unlock ends all picking sessions on that lock for every player, through a per-record session revision checked before every pin and before the final unlock, so a late packet cannot finish an old session, charge pick wear or reopen the lock. Newly locking a chest, double chest or barrel closes the screens of everyone viewing it, returning their cursor stack through the normal close.
+- **Example datapack** in `examples/arena_reset_datapack/` (pack format 15) with setup, reset, `ensure` recovery, one-shot and recurring scheduling, and a chunk-ticket helper. Full guide: `docs/ADMINISTRATION.md`.
+
+### Enchantment controls
+
+- **`Enable Locks Enchantments`** master switch. An enchantment is enabled only when the master and its own existing `Enable ...` switch are both on. A disabled enchantment enters no random pool, has no effect on any existing item (including the "every lock shocks" option for Shocking), and cannot be added or raised at an anvil, including in creative mode and book-on-book merges. Repairing and renaming still work, NBT and registry entries are kept, and re-enabling restores everything. Items show a short "Disabled on this server" tooltip line, hidden from the HUD with `Hide HUD Enchantments`.
+- **Every effect now reads one policy** (`EnchantmentPolicy`). No code path reads an `Enable ...` switch directly any more.
+- **Acquisition frequency, separate from strength**, under `[Enchantments.Acquisition]`: per source (`enchanting_table`, `random_loot`, `villager_books`, `wandering_trader_locks`, `generated_locks`) an `Enabled` switch and an `Appearance Multiplier`, plus an `Acquisition Weight Multipliers` entry per enchantment (0 to 100; 0 excludes it from random acquisition only). Weighted sources keep vanilla's rarity weights as the baseline and uniform sources an equal baseline. Excluded candidates are removed before selection instead of being stripped afterwards, and other enchantments keep their relative odds. At the defaults every source behaves as before.
+- **Wandering-trader lock offers** have a new `Lock Enchant Chance` (default 1.0). A lock that ends up unenchanted is sold at its base price instead of carrying the enchantment surcharge; currency, uses and XP are unchanged.
+- **Generated locks** apply the existing `Generation Enchant Chance` once through one shared helper. The duplicated enchant-then-strip blocks are gone.
+- The policy is rebuilt atomically on server-config load and reload, reaches clients through Forge's normal server-config sync (presentation only), ends picking sessions when an enchantment is switched on or off, and resets to defaults when the world closes.
+
+### Generated barrels and doors
+
+- **Barrels** in newly generated structures receive locks by default (`Generate Barrel Locks = true`), with the same loot-value tiers as chests, their own optional chance override and a loot-table requirement (on by default). Supported: `BarrelBlock` in all six facings, plus the new `#locks:barrel_targets` tag for modded barrels with a loot-container block entity.
+- **Doors** in generated structures can receive locks; **off by default** (`Generate Door Locks = false`), at 10% per leaf with a wood/copper/iron pool when enabled. Each leaf gets one record covering both halves, open or powered doors are closed and unpowered as they are locked, and discovery reads only chunks touched by qualifying structure pieces, using the pieces' real bounding boxes. Allow/deny lists accept ids, `*` prefixes and `#structure_tags`.
+- **New exclusions:** a dimension denylist, a container loot-table denylist and the `#locks:generation_blacklist` block tag. All of these affect future generation only; existing worlds are never rescanned or relocked.
+- Generation is shared by world generation and structure respawns, and every skipped candidate has a debug-logged reason. List parsing is hardened: item ids, lock types, weights, aligned lists, thresholds and weight overflow are validated with one diagnostic per bad value, and a reload that would empty a configured pool keeps the last valid one. Locks still queued on a chunk that is not finished generating are saved with it and restored on load.
+- The `locks:lock_chests` feature and `locks:chest` placement ids are unchanged; doors use a new `locks:lock_doors` feature at the same late step.
+
+### Records, doors and compatibility
+
+- Lock records carry an optional **origin** (`player`, `worldgen`, `command`, `structure_template`, or none for older saves, shown as `legacy_unknown`). It is kept through saving and Carry On moves, and locks placed from a structure template are marked `structure_template`.
+- **Respawning Structures:** the respawn hook no longer deletes every lock in the structure's bounds. Generated and template locks on unchanged targets are relocked with fresh combinations, replaced targets lose only their generated record (no item drop) and are regenerated by the normal rules, unknown-origin locks are only relocked, and player, command and boundary-crossing locks are left alone. Checked against the mod's forge1.20.1 source (4.4).
+- **Lootr:** double-chest handling now depends on the actual block (Lootr containers are single targets) instead of whether Lootr is installed.
+- **Doors and redstone:** locking clears a door's POWERED flag along with closing it, and unlocking lets doors, trapdoors and fence gates react to their current redstone. A powered door no longer stays stuck shut after unlocking.
+- **Zombies can no longer break locked doors** while `Protect Lockables` is on. Unprotected doors are unaffected.
+- **Container protection:** chest-style screens become invalid the moment their inventory is locked against the viewer, so in-flight slot clicks are refused. Locking a container revokes item handlers other mods cached while it was unlocked.
+- **Fixed: the Carry On integration was always off.** Since 1.7.5 the adapter check loaded a mixin class, which the mixin system refuses, so it always reported the adapter missing. It now looks the class file up instead.
+- Fixed: a lock's stack open/closed flag is now updated before observers persist and sync the state change.
+- Network protocol unchanged (`4`). New save data is optional and ignored by older builds.
+
+### Build and validation
+
+- The release build with `-PrequireCarryOn=true` passes with **180 tests** (96 existing, 84 new), covering region math, result counting, session revisions, rerolls, enchantment enablement and weighting, anvil rules, generation eligibility, list validation and origin serialization.
+- A development dedicated server exercised the commands from the console, RCON, a command block, the example datapack and a scheduled function, across dimensions, chunk-border and unloaded-chunk cases, and through a save and restart. It also checked barrel and door generation, redstone on iron doors, hopper access, live config reloads and the loot, librarian and wandering-trader enchantment settings. Scenarios needing a player client, other optional mods or C2ME are listed as not yet run in `KNOWN_ISSUES.md`.
+
 ## 1.7.4
 
 ### Lock picks stack again, and only one pick in the stack wears down

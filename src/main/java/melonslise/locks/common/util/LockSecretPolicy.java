@@ -1,5 +1,6 @@
 package melonslise.locks.common.util;
 
+import java.util.Arrays;
 import java.util.Random;
 
 /**
@@ -67,6 +68,35 @@ public final class LockSecretPolicy
 			if(legacy[a] != combo[a])
 				return false;
 		return true;
+	}
+
+	/**
+	 * A replacement combination for an explicit in-place reset ({@code /locks relock ... reroll}). The result is a
+	 * fresh permutation of the same length drawn from {@code rng}; the record's public id plays no part, so it is
+	 * exactly as underivable as a newly generated combination.
+	 *
+	 * <p>Whenever more than one permutation exists the result differs from {@code current}. That is guaranteed with
+	 * bounded work rather than retries: one draw, and if the draw happens to reproduce the old order, a single swap
+	 * of two distinct positions, which always yields a different permutation. A one-pin lock has exactly one valid
+	 * permutation and keeps it. Neither array aliases the other.
+	 *
+	 * @throws IllegalArgumentException if {@code current} is not a valid permutation of a supported length
+	 */
+	public static byte[] rerollDistinct(Random rng, byte[] current)
+	{
+		if(current == null || !isValidPermutation(current, current.length))
+			throw new IllegalArgumentException("Cannot reroll an invalid combination");
+		byte[] next = generate(rng, current.length);
+		if(next.length < 2 || !Arrays.equals(next, current))
+			return next;
+		int a = rng.nextInt(next.length);
+		int b = rng.nextInt(next.length - 1);
+		if(b >= a)
+			++b;
+		byte temp = next[a];
+		next[a] = next[b];
+		next[b] = temp;
+		return next;
 	}
 
 	/**

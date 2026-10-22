@@ -2,24 +2,19 @@ package melonslise.locks.common.worldgen;
 
 import com.mojang.serialization.Codec;
 
-import melonslise.locks.common.capability.ILockableHandler;
-import melonslise.locks.common.capability.ILockableStorage;
-import melonslise.locks.common.init.LocksCapabilities;
-import melonslise.locks.common.util.ILockableProvider;
-import melonslise.locks.common.util.Lockable;
-import melonslise.locks.common.util.LocksThreadUtil;
-import melonslise.locks.common.util.LocksUtil;
+import melonslise.locks.common.config.LocksConfig;
+import melonslise.locks.common.service.LockTargetResolver;
 import net.minecraft.core.BlockPos;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.WorldGenLevel;
-import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.chunk.ImposterProtoChunk;
-import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
 import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
 
+/**
+ * Locks generated containers — chests and barrels — at the positions {@link ChestPlacement} offers. Registered as
+ * {@code locks:lock_chests} and placed at {@code top_layer_modification}, the last decoration step, so every structure
+ * piece of the chunk is already in place. The id is kept from the chest-only versions for datapack compatibility.
+ */
 public class LockChestsFeature extends Feature<NoneFeatureConfiguration>
 {
 	public LockChestsFeature(Codec<NoneFeatureConfiguration> codec)
@@ -31,42 +26,16 @@ public class LockChestsFeature extends Feature<NoneFeatureConfiguration>
 	public boolean place(FeaturePlaceContext<NoneFeatureConfiguration> context)
 	{
 		WorldGenLevel world = context.level();
-		RandomSource rng = context.random();
 		BlockPos pos = context.origin();
-
-		Lockable lkb = LocksUtil.createChestLockable(world, world.getLevel(), pos, rng);
-		if (lkb == null)
-			return false;
-
-		lkb.bb.getContainedChunks((x, z) ->
+		GeneratedLocks.Attempt attempt = GeneratedLocks.tryContainer(world, world.getLevel(), pos, context.random(), LocksConfig.generation(),
+			LockTargetResolver.Mode.GENERATION, bounds -> GeneratedLocks.hasLockDuringGeneration(world, bounds));
+		if (attempt.lockable() == null)
 		{
-			ChunkAccess access = world.getChunk(x, z);
-			if (access instanceof ImposterProtoChunk imposter)
-			{
-				// This neighbour already finished generating: it is an ImposterProtoChunk wrapping a full
-				// LevelChunk whose lock-list drain (LevelChunkMixin) already ran. Adding to the inherited
-				// ProtoChunk list would be silently lost (nothing drains it again). Instead write the lockable
-				// straight into the wrapped chunk's (thread-safe) storage and register it with the world handler
-				// on the main thread, exactly as a normal chunk load would.
-				LevelChunk wrapped = imposter.getWrapped();
-				ILockableStorage st = wrapped.getCapability(LocksCapabilities.LOCKABLE_STORAGE).orElse(null);
-				if (st != null)
-				{
-					st.add(lkb);
-					ServerLevel sl = world.getLevel();
-					ILockableHandler handler = sl.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
-					if (handler != null)
-						LocksThreadUtil.runOnServerThread(sl.getServer(), () -> handler.registerChunkStorage(wrapped, st, false));
-				}
-			}
-			else
-			{
-				// Still a ProtoChunk: queue into its synchronized lock list, drained into per-chunk storage when
-				// it converts to a LevelChunk (LevelChunkMixin).
-				((ILockableProvider) access).getLockables().add(lkb);
-			}
+			GeneratedLocks.logRejection("container", pos, attempt.rejection());
 			return false;
-		});
+		}
+		GeneratedLocks.registerDuringGeneration(world, attempt.lockable());
+		GeneratedLocks.logGenerated(attempt);
 		return true;
 	}
 }

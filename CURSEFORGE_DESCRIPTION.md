@@ -97,20 +97,27 @@ Carry a **Key Ring** to hold many keys at once — it opens any lock whose key i
 | **Quiet Hand** | I | Reduces the sound of failed pin attempts |
 | **Last Catch** | I | ~20% chance that a wrong pin costs no durability at all. Incompatible with Finesse |
 
-A wrong pin always costs at least 1 durability, so no combination of enchantments and config values makes picking free. Lock picks are enchantable at the enchanting table. Each of the 12 enchantments can be individually disabled — and the lock pick enchantments' effects tuned — in the server config.
+A wrong pin always costs at least 1 durability, so no combination of enchantments and config values makes picking free. Lock picks are enchantable at the enchanting table. Each of the 12 enchantments can be individually disabled — and the lock pick enchantments' effects tuned — in the server config, and one master switch turns them all off. A disabled enchantment does nothing anywhere and is never randomly found or applied at an anvil, but it stays on existing items and comes back if you re-enable it.
+
+**Tune how often they appear**, separately from how strong they are: per source (enchanting table, random loot, librarian books, wandering-trader locks, generated locks) and per enchantment. A weight of 0 keeps an enchantment out of random acquisition without touching its effect on items that already have it.
 
 ### Full Protection
 Locked doors cannot be opened by villagers or any other door-opening AI — including modded NPCs that drive a vanilla or subclassed door. Closing a locked door is still allowed; only opening is refused. Re-locking an open door closes it, so a door can never stand open while its lock reports locked.
 
 Locked blocks are also protected from:
-- Redstone activation
-- Hopper extraction
+- Redstone activation (an unlocked door reacts to its redstone normally again)
+- Hopper extraction, and mods that cached the container's item handler before it was locked
 - Piston movement
 - Explosions
-- Breaking (configurable)
+- Breaking (configurable), including zombies breaking locked doors
+
+Locking a chest or barrel closes the screens of anyone who has it open (their cursor item is returned), so a lock always takes effect immediately.
+
+### Arena Resets & Admin Commands
+Operators, the console, command blocks and datapack functions can manage locks by coordinates with **`/locks`**: relock a lock (keeping its combination or rolling a new one, keys keep working either way), unlock it, query or inspect it, relock everything inside an arena box, and recreate a removed lock with `ensure`. Commands work on loaded chunks only, check everything before changing anything, and return numbers for `execute store` — so an adventure map or dungeon can relock its loot after its own reset with no player present. A reset also ends lock-picking attempts in progress and closes open chest and barrel screens. An example datapack is included in the source repository.
 
 ### Loot-Scaled Lock Generation
-Lock tier is determined by the **value of a chest's loot table contents**. Village chests get wood or copper locks, while end city chests get gold or diamond locks.
+Lock tier is determined by the **value of a chest's or barrel's loot table contents**. Village chests get wood or copper locks, while end city chests get gold or diamond locks.
 
 - **Deterministic estimate, cached per loot table** — the value is computed by reading the loot table's own JSON (pools, rolls, weights, nested table references and tag entries) rather than by rolling loot, so the same table always scores the same across restarts and the cost is paid once.
 - **Sub-linear stack count** — item value scales with the square root of stack size, so 64 cobblestone doesn't outrank a diamond sword.
@@ -121,9 +128,12 @@ Lock tier is determined by the **value of a chest's loot table contents**. Villa
 
 ### World Integration
 - Locked chests spawn naturally in structures with loot-value-scaled tiers
+- Loot barrels in generated structures get locks too (on by default)
+- Optionally, doors in generated structures can be locked (off by default — it can lock players out of village houses). Each door leaf gets one lock covering both halves
+- Generation can be limited by dimension, loot table, structure and a block tag, and only ever affects newly generated chunks
 - Lock picks, keys and mechanisms are injected into chest loot tables (configurable by pattern, `minecraft:chests/` by default)
 - Villagers of a configurable profession (toolsmith by default) sell lock picks and lock mechanisms — and, as an opt-in, early-game wood/copper/iron locks
-- Wandering traders offer gold and steel picks, enchanted steel locks, and rare enchanted diamond and netherite locks
+- Wandering traders offer gold and steel picks, steel locks, and rare diamond and netherite locks (enchanted by default; configurable)
 - Every trade category can be toggled independently, so you can stop selling picks while still selling locks
 
 ### Native Steel — self-sufficient, but defers to your modpack
@@ -134,8 +144,8 @@ When your pack already has a steel economy, Locks **detects it and steps aside**
 ### Mod Compatibility
 - **Curios** *(optional)* — the Key Ring works from a curio slot without occupying your hand.
 - **Carry On** *(optional)* — locks travel with a block you pick up and carry. Configurable: whether locked blocks may be carried at all, whether carrying one requires authorization, and whether picking up part of a multi-block lock is refused.
-- **Respawning Structures** *(optional)* — respawned chests get re-locked.
-- **Lootr** *(optional)* — each half of a double chest is treated as an independent lockable, matching how Lootr splits them.
+- **Respawning Structures** *(optional)* — respawned structures get their chests, barrels and (if enabled) doors relocked with the world-generation rules; player-placed locks are left alone.
+- **Lootr** *(optional)* — Lootr containers are independent single locks; ordinary double chests in the same pack keep one joined lock.
 - **C2ME and other async-chunk mods** — chunk lockable data is parsed off-thread safely and handed to the world on the main thread, so async chunk loading does not deadlock or drop locks.
 
 ---
@@ -250,7 +260,8 @@ Lock mechanisms (Wood, Copper, Iron, Steel) are basic crafting components — th
 All settings are customizable via config files. Note that `locks-server.toml` is **per-world** and lives in a different location than the other two:
 
 **`config/locks-common.toml`** — World generation and item stats
-- **Lock Generation Chance** — Chance (0.0–1.0) that an eligible generated chest receives a lock (default: 1.0, every chest)
+- **Lock Generation Chance** — Chance (0.0–1.0) that an eligible generated chest receives a lock (default: 1.0, every chest); barrels use it too unless overridden
+- **Generation Targets** — Chest, barrel (default: on) and door (default: off) generation switches, barrel chance and loot-table rule, door chance, structure-only rule, door lock pool, structure allow/deny lists, and dimension and loot-table denylists
 - **Generation Enchant Chance** — How often generated locks are enchanted (default: 40%)
 - **Generated Locks / Generated Lock Chances** — Which lock tiers appear in worldgen and their relative weights (used when loot-scaling is off; also the tier order for `Loot Value Tiers`)
 - **Randomize Loaded Locks** — Whether to randomize lock combinations loaded from structure files (default: false)
@@ -266,12 +277,13 @@ All settings are customizable via config files. Note that `locks-server.toml` is
 - **Easy Lock** — One-click lock placement (default: true)
 - **Steel Material Mode** — `AUTO` / `FORCE_NATIVE` / `EXTERNAL_ONLY` (default: `AUTO`)
 - **Display** — Hide Lock ID, Hide HUD Enchantments, Hide HUD Tooltip (all default: false)
-- **Enchantments** — Individually enable or disable each of the 12 enchantments (7 lock-side + 5 lock-pick-side). The **Lock Pick** subsection tunes `Finesse Wear Reduction Per Level` (0.15), `Attunement Strength Per Level` (0.10), `Sturdy Wear Per Level` (0.5), `Near Miss Wear Multiplier` (0.33), `Grounded Reduction Per Level` (0.20), `Last Catch Save Chance` (0.20), and `Quiet Hand Volume` (0.25)
+- **Enchantments** — A master switch plus individual switches for each of the 12 enchantments (7 lock-side + 5 lock-pick-side). The **Acquisition** subsection sets, per source, whether Locks enchantments appear and how often (`Enabled`, `Appearance Multiplier`), a weight multiplier per enchantment, and the wandering-trader `Lock Enchant Chance`. The **Lock Pick** subsection tunes `Finesse Wear Reduction Per Level` (0.15), `Attunement Strength Per Level` (0.10), `Sturdy Wear Per Level` (0.5), `Near Miss Wear Multiplier` (0.33), `Grounded Reduction Per Level` (0.20), `Last Catch Save Chance` (0.20), and `Quiet Hand Volume` (0.25)
 - **Enchantments.Shocking** — Damage formula (`Base` 0.0 + level × `Per Level` 1.5, clamped to `Max Damage` 1024.0), a cooldown, whether the enchantment is required at all, and four independent triggers: on pick break (default: true), on wrong pin, on unauthorized interaction, and on block break attempt (default: false). Creative players are exempt
 - **Netherite Lockpick Unbreakable** — When enabled, netherite lock picks never break (default: false)
 - **Allow Itemless Lock Picking** — Let an empty main hand play the lock picking minigame with no lock pick (default: false)
 - **Loot Table Injection Patterns** — Which loot tables receive lock pick / key injection (default: `minecraft:chests/`)
 - **Trades** — Master and per-category switches for villager and wandering trader sales, plus `Villager Profession` (default: `minecraft:toolsmith`). Villager *lock* sales are opt-in (default: false); every other category defaults to on
+- **Commands** — Budgets for `/locks area`: `Max Region Volume` (1,048,576), `Max Region Chunks` (64), `Max Affected Records` (1,024)
 - **Compatibility.CarryOn** — Whether Carry On integration is active, whether locked blocks may be carried, whether carrying one requires authorization, whether partial multi-block pickups are denied, and transfer logging
 
 **`config/locks-client.toml`** — Client-side settings
@@ -289,7 +301,7 @@ All settings are customizable via config files. Note that `locks-server.toml` is
 
 Optional: **Curios** (5.14.0+), **Carry On** (2.1.0+). Neither is required.
 
-**Multiplayer note:** client and server must run the same version — the lock picking network protocol is version-checked at the handshake, and a mismatched connection is refused cleanly rather than misbehaving later.
+**Multiplayer note:** client and server need the same Locks Reforged network protocol (currently `4`, unchanged since 1.7.5). It is checked at the handshake, and a mismatched connection is refused cleanly rather than misbehaving later. Running the same release on both sides is recommended.
 
 ---
 

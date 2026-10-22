@@ -60,6 +60,20 @@ public final class LockPickingPolicy
 	}
 
 	/**
+	 * Whether a session still belongs to the generation of the record and of the enchantment policy it opened under.
+	 *
+	 * <p>The record revision changes on every explicit administrative reset, including one that leaves the record the
+	 * same object, still locked, with the same combination — identity, lock state and pins cannot see that reset, so
+	 * without this an attempt queued before {@code /locks relock} could still finish the old session afterwards. The
+	 * policy epoch changes when a config reload alters which enchantment effects apply; the menu caches the lock's
+	 * effective enchantment levels when it opens, so it must not outlive that change either.
+	 */
+	public static boolean isSameSession(int openedRevision, int currentRevision, int openedEpoch, int currentEpoch)
+	{
+		return openedRevision == currentRevision && openedEpoch == currentEpoch;
+	}
+
+	/**
 	 * Whether a wrong pin should cost the held pick durability at all. Never in ITEMLESS: there is no
 	 * item to wear down, so no durability, no replacement-pick search, and no break event.
 	 */

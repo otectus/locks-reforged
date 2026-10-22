@@ -1,6 +1,5 @@
 package melonslise.locks.common.enchantment;
 
-import melonslise.locks.common.config.LocksServerConfig;
 import melonslise.locks.common.init.LocksEnchantments;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -31,11 +30,11 @@ public class AwarenessEnchantment extends Enchantment
 	}
 
 	@Override
-	public boolean isDiscoverable() { return LocksServerConfig.ENABLE_AWARENESS.get(); }
+	public boolean isDiscoverable() { return EnchantmentPolicy.isEnabled(this); }
 
 	@Override
-	public boolean isTradeable() { return LocksServerConfig.ENABLE_AWARENESS.get(); }
+	public boolean isTradeable() { return EnchantmentPolicy.isEnabled(this); }
 
 	@Override
-	public boolean isAllowedOnBooks() { return LocksServerConfig.ENABLE_AWARENESS.get(); }
+	public boolean isAllowedOnBooks() { return EnchantmentPolicy.isEnabled(this); }
 }

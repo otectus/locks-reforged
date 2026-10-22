@@ -9,6 +9,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import melonslise.locks.common.capability.ILockableHandler;
 import melonslise.locks.common.capability.ISelection;
 import melonslise.locks.common.config.LocksServerConfig;
+import melonslise.locks.common.enchantment.EnchantmentPolicy;
 import melonslise.locks.common.init.LocksCapabilities;
 import melonslise.locks.common.init.LocksEnchantments;
 import melonslise.locks.common.init.LocksSoundEvents;
@@ -24,7 +25,6 @@ import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
-import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.ChestType;
@@ -41,6 +41,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
+import melonslise.locks.common.util.LockOrigin;
 
 public class LockItem extends LockingItem
 {
@@ -131,19 +132,21 @@ public class LockItem extends LockingItem
 			ItemStack stack = ctx.getItemInHand();
 			ItemStack lockStack = stack.copy();
 			lockStack.setCount(1);
-			if (LocksServerConfig.ENABLE_AWARENESS.get()
-				&& EnchantmentHelper.getItemEnchantmentLevel(LocksEnchantments.AWARENESS.get(), lockStack) > 0)
+			if (EnchantmentPolicy.level(LocksEnchantments.AWARENESS, lockStack) > 0)
 				setOwner(lockStack, player.getUUID());
 			ILockableHandler handler = world.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
 			if (handler == null)
 				return InteractionResult.PASS;
-			Lockable lockable = new Lockable(new Cuboid6i(pos1, pos), Lock.from(stack), Transform.fromDirection(ctx.getClickedFace(), player.getDirection().getOpposite()), lockStack, world);
+			Lockable lockable = new Lockable(new Cuboid6i(pos1, pos), Lock.from(stack), Transform.fromDirection(ctx.getClickedFace(), player.getDirection().getOpposite()), lockStack, world, LockOrigin.PLAYER);
 			if (!handler.add(lockable))
 				return InteractionResult.PASS;
 			// A lock placed on an already-open door must not leave it open: enforce the same
 			// "locked implies closed" invariant the unlock/re-lock paths go through.
 			if (lockable.lock.isLocked())
+			{
 				LocksUtil.closeDoors(world, lockable.bb, player);
+				LocksUtil.revokeCachedHandlers(world, lockable.bb);
+			}
 			world.playSound(null, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
 			if (!player.isCreative())
 				stack.shrink(1);
@@ -179,19 +182,21 @@ public class LockItem extends LockingItem
 		ItemStack stack = ctx.getItemInHand();
 		ItemStack lockStack = stack.copy();
 		lockStack.setCount(1);
-		if (LocksServerConfig.ENABLE_AWARENESS.get()
-			&& EnchantmentHelper.getItemEnchantmentLevel(LocksEnchantments.AWARENESS.get(), lockStack) > 0)
+		if (EnchantmentPolicy.level(LocksEnchantments.AWARENESS, lockStack) > 0)
 			setOwner(lockStack, player.getUUID());
 		ILockableHandler handler = world.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
 		if (handler == null)
 			return InteractionResult.PASS;
-		Lockable lockable = new Lockable(new Cuboid6i(pos, pos1), Lock.from(stack), Transform.fromDirection(ctx.getClickedFace(), player.getDirection().getOpposite()), lockStack, world);
+		Lockable lockable = new Lockable(new Cuboid6i(pos, pos1), Lock.from(stack), Transform.fromDirection(ctx.getClickedFace(), player.getDirection().getOpposite()), lockStack, world, LockOrigin.PLAYER);
 		if (!handler.add(lockable))
 			return InteractionResult.PASS;
 		// A lock placed on an already-open door must not leave it open: enforce the same
 		// "locked implies closed" invariant the unlock/re-lock paths go through.
 		if (lockable.lock.isLocked())
+		{
 			LocksUtil.closeDoors(world, lockable.bb, player);
+			LocksUtil.revokeCachedHandlers(world, lockable.bb);
+		}
 		world.playSound(null, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
 		if (!player.isCreative())
 			stack.shrink(1);

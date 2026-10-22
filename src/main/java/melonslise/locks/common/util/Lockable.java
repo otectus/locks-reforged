@@ -74,7 +74,12 @@ public class Lockable extends Observable implements Observer
 	public final Lock lock;
 	public final Transform tr;
 	public final ItemStack stack;
+	// The placed record's identity. Not the key credential: that is lock.id, and two records can share one.
 	public final int id;
+	// Optional provenance. Server-side only; clients always see LEGACY_UNKNOWN because it is never sent.
+	public final LockOrigin origin;
+	// Live picking-session generation, bumped by explicit administrative mutations. Never persisted.
+	public final LockRevision revision = new LockRevision();
 
 	public int oldSwingTicks, swingTicks, maxSwingTicks;
 
@@ -83,16 +88,27 @@ public class Lockable extends Observable implements Observer
 
 	public Lockable(Cuboid6i bb, Lock lock, Transform tr, ItemStack stack, Level world)
 	{
-		this(bb, lock, tr, stack, world.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElseThrow(() -> new IllegalStateException("Lockable handler capability missing")).nextId());
+		this(bb, lock, tr, stack, world, LockOrigin.LEGACY_UNKNOWN);
+	}
+
+	public Lockable(Cuboid6i bb, Lock lock, Transform tr, ItemStack stack, Level world, LockOrigin origin)
+	{
+		this(bb, lock, tr, stack, world.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElseThrow(() -> new IllegalStateException("Lockable handler capability missing")).nextId(), origin);
 	}
 
 	public Lockable(Cuboid6i bb, Lock lock, Transform tr, ItemStack stack, int id)
+	{
+		this(bb, lock, tr, stack, id, LockOrigin.LEGACY_UNKNOWN);
+	}
+
+	public Lockable(Cuboid6i bb, Lock lock, Transform tr, ItemStack stack, int id, LockOrigin origin)
 	{
 		this.bb = bb;
 		this.lock = lock;
 		this.tr = tr;
 		this.stack = stack;
 		this.id = id;
+		this.origin = origin == null ? LockOrigin.LEGACY_UNKNOWN : origin;
 		lock.addObserver(this);
 	}
 
@@ -103,7 +119,7 @@ public class Lockable extends Observable implements Observer
 		int trIdx = nbt.getByte(KEY_TRANSFORM) & 0xFF;
 		Transform[] transforms = Transform.values();
 		Transform tr = trIdx < transforms.length ? transforms[trIdx] : transforms[0];
-		return new Lockable(Cuboid6i.fromNbt(nbt.getCompound(KEY_BB)), Lock.fromNbt(nbt.getCompound(KEY_LOCK)), tr, ItemStack.of(nbt.getCompound(KEY_STACK)), nbt.getInt(KEY_ID));
+		return new Lockable(Cuboid6i.fromNbt(nbt.getCompound(KEY_BB)), Lock.fromNbt(nbt.getCompound(KEY_LOCK)), tr, ItemStack.of(nbt.getCompound(KEY_STACK)), nbt.getInt(KEY_ID), LockOrigin.fromNbt(nbt));
 	}
 
 	public static CompoundTag toNbt(Lockable lkb)
@@ -114,6 +130,7 @@ public class Lockable extends Observable implements Observer
 		nbt.putByte(KEY_TRANSFORM, (byte) lkb.tr.ordinal());
 		nbt.put(KEY_STACK, lkb.stack.serializeNBT());
 		nbt.putInt(KEY_ID, lkb.id);
+		LockOrigin.toNbt(nbt, lkb.origin);
 		return nbt;
 	}
 
@@ -139,9 +156,12 @@ public class Lockable extends Observable implements Observer
 	@Override
 	public void update(Observable lock, Object data)
 	{
+		// The stack's Open flag is part of the record's state, so it must already describe the change when observers
+		// run: anything an observer reads or serializes while handling the change (the handler, another mod's
+		// listener) then sees one consistent snapshot instead of a locked lock on an open stack, or the reverse.
+		LockItem.setOpen(this.stack, !this.lock.locked);
 		this.setChanged();
 		this.notifyObservers();
-		LockItem.setOpen(this.stack, !this.lock.locked);
 	}
 
 	public void tick()

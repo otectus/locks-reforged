@@ -4,6 +4,84 @@
 
 1. **Refmap warning in dev**: The mixin refmap (`locks.refmap.json`) shows "could not be read" in the dev environment. This is a known MixinGradle/ForgeGradle cosmetic issue — dev uses official (Mojang) names which match source annotations directly, so no remapping is needed. The refmap IS correctly included in the production JAR. No fix required.
 
+## Commands, Enchantment Controls and Generated Barrels/Doors (new in 1.8.0)
+
+Full player and server-owner documentation is in [docs/ADMINISTRATION.md](docs/ADMINISTRATION.md); the example datapack is in [examples/arena_reset_datapack/](examples/arena_reset_datapack/README.md).
+
+**Where things live:** `common/command/LocksCommands` parses and formats only. `common/service/LockMutationService` does the preflight, state transitions, session and view invalidation, persistence and sync. `common/service/LockTargetResolver` owns chest, barrel and door geometry for generation, respawns, `ensure` and `info`. `common/enchantment/EnchantmentPolicy` is the single enablement, effect and acquisition policy, with an immutable `EnchantmentPolicySnapshot`. `common/worldgen/GeneratedLocks`, `LockGenerationPolicy`, `LockChestsFeature`, `LockDoorsFeature` and `ChestPlacement` handle generation. The pure rules (`LockRegion`, `LockMutationPolicy`, `LockGenerationPolicy`, `LockPool`, `LootTierTable`, `IdMatcher`, `EnchantmentWeighting`, `EnchantmentApplicationPolicy`, `LockOrigin`, `LockRevision`) are unit-tested.
+
+**New mixins** (all in the packaged `locks.mixins.json`):
+
+| Mixin | Purpose |
+| --- | --- |
+| `EnchantmentHelperMixin` | Reshapes weighted candidate pools for the source in scope. |
+| `EnchantmentMenuMixin`, `EnchantWithLevelsFunctionMixin` | Redirect the selection call to scope the source; exception-safe. |
+| `EnchantRandomlyFunctionMixin`, `EnchantBookForEmeraldsMixin` | Replay vanilla's uniform pick with weights, only when settings differ from the defaults. |
+| `AnvilMenuMixin` | Refuses a result that adds or raises a disabled enchantment. |
+| `ChestMenuMixin`, `CompoundContainerAccessor` | Make chest-style views invalid once their inventory is locked against the viewer. |
+| `ContainerHandlerAccessor`, `ChestHandlerAccessor` | Revoke item handlers cached before a container was locked. |
+
+Every target resolves in the refmap; the four `@Shadow` fields appear in the generated tsrg for reobfuscation. The two accessors on Forge-added fields use `remap = false`.
+
+**Verified (automated):** `test` passes with 180 tests (96 existing, 84 new), and `build -PrequireCarryOn=true` produces `build/libs/locks_reforged-1.8.0.jar` with both mixin configs, the refmap and the new data files.
+
+**Verified in a development dedicated server** (fresh world, console and RCON, no player):
+- [x] The server boots to `Done` with every new mixin applied and the Carry On adapter detected (see the fix below).
+- [x] Config upgrade: an old `locks-common.toml` keeps its values and gains the new keys with their defaults (barrels on, doors off).
+- [x] `ensure` creates locks on a single chest, a double chest given its right half, an up-facing barrel, and a door given its upper half; the open door closes. A second `ensure` keeps the existing lock (0). Errors for `minecraft:stone`, an unknown item, a lock pick, air, a malformed id, and an unsupported target (an air block).
+- [x] `relock` / `unlock` / `reroll` / `query` / `info` results: 1/0 transitions, a redundant relock is 0, reroll counts processed records, absence is not unlocked, either half of a double chest finds one record.
+- [x] An already-locked door that was opened is closed by `relock` (result 1), and the next relock is 0.
+- [x] `area preview|relock|unlock` with reversed endpoints; a double chest crossing the region edge is excluded and reported; a region over the volume budget is refused, and the full 1,048,576-block budget takes about 8 ms.
+- [x] Unloaded chunks: a point command, and a lock whose far half sits in an unloaded chunk, are refused with nothing changed, naming the chunk.
+- [x] `execute store result` and `execute store success` semantics, `~` and `^` coordinates, and `execute in minecraft:the_nether` with the same coordinates kept separate.
+- [x] A command-block source; the example datapack loads, and `setup`, `ensure`, `reset`, a scheduled `reset` (2 s), `schedule_reset` and `recurring_reset` work; scheduled runs produce no log lines.
+- [x] Save and restart: every record kept its number, state, origin and target. 100 unlock/reset cycles left exactly the same three records.
+- [x] Generation in fresh chunks: chest locks with default settings and no generated door or barrel locks. Barrel locks via `/place feature locks:lock_chests` in all six facings (loot table preserved), `no_loot_table` for a barrel without one, `existing_lock` on a second pass. With doors enabled: door locks via `/place feature locks:lock_doors` (open oak, powered open iron, both leaves of a pair), and natural generation of a savanna village locking 14 door leaves (both halves closed).
+- [x] Iron door with redstone: power is ignored while locked; unlocking opens it if powered and leaves it shut if not; relocking closes it and clears POWERED.
+- [x] A hopper cannot pull from a locked chest and drains it right after `unlock`.
+- [x] Live server-config reload: `Enable Locks Enchantments = false` takes effect without a restart (`info` shows "disabled on this server"; NBT intact).
+- [x] Acquisition settings measured with `/loot spawn` and summoned traders: with the master switch off, no Locks enchantments in 102 random books; defaults ~22% of dungeon books (vanilla's uniform odds); `random_loot` x100, nearly all; `random_loot` disabled, none, and books still generated; Shocking and Silent at weight 0, never chosen. Librarians: ~29% at defaults, 97/103 at x100. Wandering traders: every lock offer enchanted with the surcharge at chance 1.0, every one plain at its base price (16/28/40) at 0.0.
+
+### 1.8.0 Manual QA Script (NOT YET RUN — needs a player client, other mods, or a production server)
+
+**Permissions and players**
+- [ ] A non-operator player gets "unknown command" for every `/locks` subcommand; an operator can use them.
+- [ ] `relock` while two players are picking the same lock ends both sessions; a pin sent just before the reset is refused, costs no durability and does not unlock; closing the screen afterwards does nothing odd.
+- [ ] An enchantment toggled off by a config reload closes open picking screens.
+
+**Open inventories**
+- [ ] Chest, double chest (both halves) and barrel: a viewer's screen closes on `relock`, and the cursor stack is returned. With two viewers both close; a crafting table and a neighbouring chest stay open.
+- [ ] A slot click in flight when the lock is applied moves nothing.
+- [ ] An Awareness owner viewing their own locked chest keeps the screen, including through a `relock` of that already-locked chest; a reset that newly locks it closes the screen.
+
+**Enchanting, anvils and tooltips**
+- [ ] Enchanting table with acquisition multipliers: the preview clue matches the result; costs unchanged; disabled enchantments never offered.
+- [ ] Anvil: a disabled book on a lock gives no result (survival and creative); merging two disabled books gives no result; a lock carrying a disabled enchantment can still be renamed; a single pick takes an enabled book; a stack of picks still takes none.
+- [ ] The "Disabled on this server" tooltip line appears on items and books, and is hidden from the floating HUD with `Hide HUD Enchantments`.
+
+**Doors and barrels in play**
+- [ ] A generated door lock is visible on one face and can be picked, keyed or rattled from both sides; villagers cannot open it; a zombie on Hard cannot break it (with `Protect Lockables`), and an unlocked or unprotected door still can be broken.
+- [ ] Barrel locks render and are selectable on all six faces, including up and down.
+- [ ] A locked barrel denies access from either hand, opens with its key, key ring and Awareness owner, resists breaking and explosions, and follows the Carry On rules.
+
+**Optional integrations and environments**
+- [ ] Respawning Structures (not installed here; the hook was checked against its forge1.20.1 source): relock of unchanged generated targets, replacement of a changed target, untouched player locks, no build-up over repeated respawns.
+- [ ] Carry On round trip keeps the origin and lock state now that the adapter is actually enabled.
+- [ ] Lootr pack with ordinary and Lootr chests side by side.
+- [ ] C2ME: generation, chunk loading and a respawn without deadlocks or lost pending locks; a server stopped mid-generation restores pending locks on restart.
+- [ ] Two worlds opened in one client session do not share enchantment policy.
+- [ ] A mod that caches a container's capability `LazyOptional` loses it when the container locks.
+- [ ] The reobfuscated jar boots in a production Forge 47.x server (only the development server was booted; refmap and tsrg entries were inspected).
+- [ ] A short performance check in a heavy modpack with door generation on and off.
+
+**Known limitations**
+- Commands never load chunks, so an arena must be loaded when its reset runs. A ticket added with `forceload add` loads on a later tick, so reset a moment later.
+- Open-view protection covers vanilla chest-style menus only; other menus need an adapter. Their blocks are still protected from being opened.
+- A mod that caches the resolved `IItemHandler` object itself, rather than Forge's `LazyOptional`, cannot be revoked.
+- A zombie that started breaking a door before it was locked can finish, because `BreakDoorGoal` checks only when it starts.
+- A record whose protected blocks are all gone is refused by the mutating commands ("no longer protects any block") rather than silently re-locked.
+- Forge notices config edits that modify the file in place. An editor that saves by replacing the file may not trigger a reload; observed with `sed -i`.
+
 ## Lock Pick Durability (new in 1.7.3)
 
 Lock picks are damageable items with a per-tier durability pool, and a wrong pin spends a fixed amount of
@@ -101,7 +179,7 @@ Locked doors are now guarded at `DoorBlock#setOpen`, the method every non-player
 
 **Scope, verified not guessed:** `TrapDoorBlock` and `FenceGateBlock` have no entity-facing open method in 1.20.1 — their only writers of OPEN are `use` (players, already covered) and `neighborChanged` (redstone, already covered by `LevelMixin`). There is no AI bypass for them and no mixin was added; a speculative one would be dead code plus an injection-failure risk under `defaultRequire: 1`.
 
-**Known gap (pre-existing, not fixed in 1.7.2):** mobs that *break* doors, such as zombies via `BreakDoorGoal`, are not stopped by `Protect Lockables` — that protection hangs off `BlockEvent.BreakEvent`, a player-only event. "Villager-proof" should not be read as "zombie-proof".
+**Known gap (pre-existing, not fixed in 1.7.2):** mobs that *break* doors, such as zombies via `BreakDoorGoal`, are not stopped by `Protect Lockables` — that protection hangs off `BlockEvent.BreakEvent`, a player-only event. "Villager-proof" should not be read as "zombie-proof". *1.8.0: zombies are now stopped from breaking locked doors through `LivingDestroyBlockEvent` (see the 1.8.0 section); other block-replacing mods are still not covered.*
 
 **Verified:** `./gradlew test` (53 tests pass), `clean build` / `runData` clean, and the mixin annotation processor resolves `setOpen` to `m_153165_` in the refmap. Dev **client boots to the title screen** and a **dedicated server reaches `Done`**, both with no mixin apply error — under `injectors.defaultRequire: 1` a mis-targeted `DoorBlockMixin` would abort loading, so this is what proves the guard is live. In-game door *behavior* is in the manual matrix below and **has not been run yet**.
 

@@ -40,6 +40,7 @@ import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
+import melonslise.locks.common.util.LockOrigin;
 
 @Mixin(StructureTemplate.class)
 public class StructureTemplateMixin
@@ -105,7 +106,9 @@ public class StructureTemplateMixin
 				? Lock.from(stack)
 				: Lock.generate(lkb.lock.id, lkb.lock.getLength(), lkb.lock.isLocked(), ThreadLocalRandom.current());
 			Transform tr = Transform.fromDirectionAndFace(settings.getRotation().rotate(settings.getMirror().getRotation(lkb.tr.dir).rotate(lkb.tr.dir)), lkb.tr.face, Direction.NORTH);
-			built.add(new Lockable(bb, lock, tr, stack, level));
+			// A placed template instance is a new record whatever the captured lock's own origin was: it came from the
+			// template, so a later structure respawn may reset it as part of that structure.
+			built.add(new Lockable(bb, lock, tr, stack, level, LockOrigin.STRUCTURE_TEMPLATE));
 		}
 		if(built.isEmpty())
 			return;
