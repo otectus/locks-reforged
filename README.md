@@ -17,7 +17,7 @@ This port preserves the original mod's license: **Attribution-NonCommercial 3.0 
 
 ## About This Port
 
-This NeoForge port follows Locks Reforged **1.8.0 for Forge 1.20.1**, including its generated-container work. It preserves the gameplay, content IDs and configuration while adapting storage, networking and enchantments to Minecraft 1.21.1. The loaders and network protocols are not interchangeable.
+This NeoForge port follows Locks Reforged **1.8.1 for Forge 1.20.1**, including its door compatibility and the 1.8.0 generated-container work. It preserves the gameplay, content IDs and configuration while adapting storage, networking and enchantments to Minecraft 1.21.1. The loaders and network protocols are not interchangeable.
 
 **Version:** `mod_version` in [`gradle.properties`](gradle.properties) | **Minecraft:** 1.21.1 | **NeoForge:** 21.1.248+ (21.1 series) | **Java:** 21
 
@@ -136,6 +136,9 @@ A configurable villager profession (default toolsmith) sells lock picks and lock
 
 ### Loot Table Integration
 Lock picks and lock mechanisms can be found in dungeon, temple, and other structure chests.
+
+### Door Compatibility
+A lock on a door protects the whole door: both halves, all three thirds of a tall door, every panel and column of a garage door or portcullis, every block of a big door, and a validated double-door partner. Clicks on any part, redstone, mob AI, scheduled ticks and other mods' double-door features are all checked before the door moves, and a garage door retracting its panels keeps its lock. Placing or relocking closes the door first and only succeeds once it is verified closed. Supported (their NeoForge 1.21.1 releases): vanilla-style doors, Macaw's Doors 1.1.2 and 1.1.5, Dramatic Doors 1.21.1-3.3.x, Quark 4.1 and Double Doors 7.x double doors, ManyIdeas Doors (Core 3.0.x to 3.1.x) and Create 6.0 stationary doors; contraptions never move a locked door. Other versions are reported in the log and new locks on their doors are refused. See [KNOWN_ISSUES.md](KNOWN_ISSUES.md#door-compatibility-181-parity-with-forge-1201) for the verified scenarios and limits.
 
 ### Protection Features
 - Locked doors cannot be opened by villagers or other door-opening AI — including on a lock's own owner's door, which stays shut to them
@@ -260,6 +263,7 @@ A lock's `pick_wear` **can** be overridden this way, because it is read fresh on
 - **Enchantment Toggles** -- `Enable Locks Enchantments` (master) and each of the 12 enchantments — 7 lock-side (Shocking, Sturdy, Complexity, Silent, Auto-Pick, Reinforced, Awareness) and 5 lock-pick-side (Finesse, Attunement, Grounded, Quiet Hand, Last Catch) — can be enabled or disabled, and the lock-pick enchantments' effects tuned, under the **Enchantments** section
 - **Enchantment acquisition** (`[Enchantments.Acquisition]`) -- Per-source `Enabled` and `Appearance Multiplier`, per-enchantment `Acquisition Weight Multipliers`, and the wandering-trader `Lock Enchant Chance`. These change how often enchantments appear, never their effects
 - **Commands** (`[Commands]`) -- Budgets for `/locks area`: `Max Region Volume`, `Max Region Chunks`, `Max Affected Records`
+- **Doors** (`[Compatibility.Doors]`) -- `Enable Door Compatibility`, per-mod switches for new door locks, and the door limits `Max Door Members` (1024), `Max Door Operation Blocks` (2048) and `Max Door Span` (64). Existing door locks stay enforced whatever these say
 - **Shocking** subsection -- Tune Shocking damage and theft punishments (see below)
 - **Netherite Lockpick Unbreakable** -- When enabled, netherite lock picks never break during lock picking (default: false)
 - **Allow Itemless Lock Picking** -- When enabled, an empty main hand can play the lock picking minigame without a lock pick (default: false). Itemless attempts consume nothing, ignore Complexity, and reset progress on a wrong pin. Lock pick items, recipes, loot, trades and enchantments are untouched either way
@@ -346,9 +350,9 @@ For a release including Carry On support, place exactly one `carryon-neoforge-1.
 
 - Java 21 and ModDevGradle build the NeoForge artifact.
 - Item data uses typed data components; chunk lock data uses attachments; the loaded index remains a per-level service with SavedData for the ID counter and combination migration salt.
-- Six directional payloads synchronize public state. NeoForge protocol **5** adds menu identity, sequence numbers and authoritative picking progress. Combinations never travel to clients or derive from public IDs.
+- Seven directional payloads synchronize public state. NeoForge protocol **5** added menu identity, sequence numbers and authoritative picking progress; protocol **6** (1.8.1) adds door bindings to lock records and the geometry update that follows retracting panels. Combinations never travel to clients or derive from public IDs.
 - Twelve data-driven enchantments preserve their levels, costs, incompatibilities and server configuration toggles.
-- Twelve common mixins cover protection, structures and enchantment/trade integration; three optional Carry On mixins ship when its jar is vendored.
+- Nineteen common mixins (two of them accessors) cover protection, the block-state door guard, structures and enchantment/trade integration; twelve optional door-mod hooks in `locks_doors.mixins.json` are applied only for their verified mod versions; three optional Carry On mixins ship when its jar is vendored.
 - Global loot modifiers replace Forge's loot injection event. Data pack directories use `recipe`, `loot_table`, and `tags/item` or `tags/block`; shared material tags use `c:`.
 
 See [PORTING_NOTES.md](PORTING_NOTES.md) for platform details and [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for validation limits.

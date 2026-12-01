@@ -117,7 +117,7 @@ public final class LocksGenerationCommands
 		ChunkLockData storage = ChunkLockData.getExisting(chunk);
 		if(storage != null)
 			for(Lockable lkb : storage.snapshot())
-				if(lkb.bb.intersects(pos))
+				if(lkb.covers(pos))
 					covering.add(lkb);
 		if(!covering.isEmpty())
 		{

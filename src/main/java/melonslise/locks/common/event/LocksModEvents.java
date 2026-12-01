@@ -32,6 +32,7 @@ public final class LocksModEvents
 		e.enqueueWork(CuriosHelper::init);
 		e.enqueueWork(RespawningStructuresCompat::init);
 		e.enqueueWork(CarryOnCompat::init);
+		e.enqueueWork(melonslise.locks.common.compat.door.CreateMovementCompat::register);
 	}
 
 	@SubscribeEvent

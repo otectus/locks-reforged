@@ -146,7 +146,8 @@ public final class RespawningStructuresCompat
 			handler.registerChunkStorage(chunk, storage, false);
 			for(Lockable lkb : storage.snapshot())
 			{
-				if(!seen.add(lkb.id) || !insidePieces(lkb.bb, pieces) || !allChunksLoaded(level, lkb.bb))
+				// A bound door lock is a player's lock on a whole modded door; a structure respawn never resets it.
+				if(!seen.add(lkb.id) || lkb.binding != null || !insidePieces(lkb.bb, pieces) || !allChunksLoaded(level, lkb.bb))
 					continue;
 				LockTargetResolver.Resolution res = LockTargetResolver.resolve(level, new BlockPos(lkb.bb.x1, lkb.bb.y1, lkb.bb.z1), LockTargetResolver.Mode.STRICT);
 				boolean compatible = res.ok() && res.target().bounds().equals(lkb.bb);

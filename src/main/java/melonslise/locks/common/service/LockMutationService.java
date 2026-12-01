@@ -11,9 +11,14 @@ import javax.annotation.Nullable;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import melonslise.locks.Locks;
+import melonslise.locks.common.compat.door.DoorLockService;
+import melonslise.locks.common.compat.door.DoorTarget;
+import melonslise.locks.common.compat.door.LockStateResult;
+import melonslise.locks.common.compat.door.adapter.LeafDoorAdapter;
 import melonslise.locks.common.config.LocksServerConfig;
 import melonslise.locks.common.container.LockPickingContainer;
 import melonslise.locks.common.init.LocksSoundEvents;
+import melonslise.locks.common.item.LockingItem;
 import melonslise.locks.common.service.LockMutationPolicy.Operation;
 import melonslise.locks.common.service.LockMutationPolicy.Outcome;
 import melonslise.locks.common.storage.ChunkLockData;
@@ -153,12 +158,23 @@ public final class LockMutationService
 			return false;
 		});
 		boolean live = false;
-		for(BlockPos pos : lkb.bb.getContainedPos())
-			if(!level.getBlockState(pos).isAir())
-			{
-				live = true;
-				break;
-			}
+		if(lkb.binding != null)
+		{
+			// A bound door is live while any of its members is still there; its broad bounds include gaps.
+			for(long member : lkb.binding.members())
+				if(!level.getBlockState(BlockPos.of(member)).isAir())
+				{
+					live = true;
+					break;
+				}
+		}
+		else
+			for(BlockPos pos : lkb.bb.getContainedPos())
+				if(!level.getBlockState(pos).isAir())
+				{
+					live = true;
+					break;
+				}
 		if(!live)
 			throw error("no_live_target", lkb.id, describeBounds(lkb.bb));
 	}
@@ -177,7 +193,7 @@ public final class LockMutationService
 		LevelChunk chunk = loadedChunk(level, pos.getX() >> 4, pos.getZ() >> 4);
 		Map<Integer, Lockable> found = new LinkedHashMap<>();
 		for(Lockable lkb : reconciledRecords(handler, chunk))
-			if(lkb.bb.intersects(pos))
+			if(lkb.covers(pos))
 				found.putIfAbsent(lkb.id, canonical(handler, lkb));
 		List<Lockable> records = new ArrayList<>(found.values());
 		if(forMutation)
@@ -256,6 +272,9 @@ public final class LockMutationService
 		Operation op = reroll ? Operation.RELOCK_REROLL : Operation.RELOCK_KEEP;
 		List<Outcome> outcomes = new ArrayList<>(records.size());
 		int sessions = 0, views = 0;
+		Lockable firstFailed = null;
+		LockStateResult firstFailure = null;
+		int failures = 0;
 		for(Lockable lkb : records)
 		{
 			try
@@ -267,18 +286,31 @@ public final class LockMutationService
 					views += ContainerViewGuard.closeViews(level, lkb.bb);
 				if(reroll)
 					lkb.lock.reroll(REROLL_RNG);
-				int doorsClosed = LocksUtil.setLocked(level, lkb, true, source);
+				// A door that cannot be closed (obstructed, partly unloaded, unsupported) leaves its lock open: the record
+				// is reported, never claimed as relocked.
+				LockStateResult result = LocksUtil.setLocked(level, lkb, true, source);
 				if(reroll)
 					handler.markDirty(lkb);
-				if(!wasLocked)
+				if(!result.succeeded())
+				{
+					if(firstFailed == null)
+					{
+						firstFailed = lkb;
+						firstFailure = result;
+					}
+					++failures;
+				}
+				else if(!wasLocked)
 					playAt(level, lkb, LocksSoundEvents.LOCK_CLOSE.get());
-				outcomes.add(new Outcome(wasLocked, lkb.lock.isLocked(), doorsClosed));
+				outcomes.add(new Outcome(wasLocked, lkb.lock.isLocked(), result == LockStateResult.SUCCESS ? 1 : 0));
 			}
 			catch(RuntimeException e)
 			{
 				throw commitFailure(op, outcomes, lkb, e);
 			}
 		}
+		if(firstFailed != null)
+			throw error("door_close_failed", failures, firstFailed.id, firstFailure.id, LockMutationPolicy.total(op, outcomes));
 		return new Result(LockMutationPolicy.total(op, outcomes), outcomes.size(), sessions, views);
 	}
 
@@ -362,6 +394,22 @@ public final class LockMutationService
 		if(!LockMutationPolicy.ensureCreates(existing.records().size()))
 			return new EnsureResult(relock(level, existing.records(), false, source), null, null);
 
+		// A recognised modded door (a garage, a big door, a tall door, Japanese or Create doors) locks whole through its
+		// adapter, under the same close-then-commit transaction as a player's lock. Plain vanilla leaves keep the path
+		// below, which world generation and respawns share.
+		DoorTarget door = DoorLockService.resolveTarget(level, pos);
+		if(door.applicable() && door.adapter() != LeafDoorAdapter.VANILLA)
+		{
+			if(!door.resolved())
+				throw error("door_unresolved", pos.getX(), pos.getY(), pos.getZ(), door.outcome().id);
+			ItemStack stack = new ItemStack(lockItem);
+			LockingItem.getOrSetId(stack);
+			DoorLockService.Placement placed = DoorLockService.placeOnDoor(level, door, stack, door.transform(), source, LockOrigin.COMMAND);
+			if(placed.result() != DoorLockService.PlaceResult.PLACED)
+				throw error("door_refused", pos.getX(), pos.getY(), pos.getZ(), placed.message() == null ? "" : placed.message().getString());
+			playAt(level, placed.lockable(), LocksSoundEvents.LOCK_CLOSE.get());
+			return new EnsureResult(null, placed.lockable(), LockTargetResolver.Kind.DOOR);
+		}
 		LockTargetResolver.Resolution res = LockTargetResolver.resolve(level, pos, LockTargetResolver.Mode.STRICT);
 		if(!res.ok())
 		{
@@ -414,7 +462,7 @@ public final class LockMutationService
 			if(chunk == null)
 				return false;
 			for(Lockable lkb : reconciledRecords(handler, chunk))
-				if(lkb.bb.intersects(bounds))
+				if(lkb.overlaps(bounds, null))
 				{
 					hit[0] = lkb;
 					return true;

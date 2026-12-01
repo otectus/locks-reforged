@@ -38,6 +38,8 @@ Every subcommand requires permission level 2. That covers operators, the server 
 
 /locks ensure <pos> <lock_item>
 
+/locks inspect door <pos>
+
 /locks generation inspect <pos>
 /locks generation stats [dimension]
 /locks generation explain-loot <loot_table>
@@ -124,6 +126,7 @@ An arena reset takes effect even while somebody is using the arena.
 - The lock item is checked every time, even when a lock already exists. It must be a registered lock item, including custom lock types; air, lock picks, other items and malformed ids are refused.
 - If any record covers the block, it is locked again, exactly like `relock keep`, and **the existing lock wins**: its tier, enchantments, key credential and combination are kept.
 - Only when no record covers the block does it create **one plain lock** of that item on a supported target: a single chest, a double chest whose halves match, a barrel, or a door leaf. Either half of a double chest or door may be given. The whole target must be loaded, must not partly overlap another lock, and must be lockable under `Lockable Blocks`, `Lockable Tags` and `Max Lockable Volume`. It does not roll any chance and needs no loot table. A new lock on a door closes it.
+- On a recognised **modded door** (a Macaw's garage door or portcullis, a Dramatic Doors tall door, a ManyIdeas big door, a Create sliding door and the like) it locks the whole door through its adapter instead: the door is closed and verified first, and nothing is created when that fails. Use `/locks inspect door <pos>` to see how a door resolves.
 - **A created lock is a new lock with a new key credential.** No command can recover the identity or combination of a record that was deleted, so keys made for the old lock will not open the new one. The command says so when it creates one.
 
 The existing `Allow Removing Locks` option (on by default) lets players take an *unlocked* lock off with an empty hand while sneaking. A removed lock no longer exists, so `relock` cannot restore it. For arenas, either run `ensure` for each lock position in the reset function, or turn `Allow Removing Locks` off if no lock on the server should ever be removable. Locks Reforged never changes that setting for you.
@@ -318,6 +321,9 @@ Two optional entry points in `melonslise.locks.common.worldgen.locks.LocksGenera
 | `Loot Table Value Overrides`, `Loot Entry Type Values` | common, `[Loot-Scaled Locks]` | empty | loot valuation | `namespace:id=value`; see [How loot is valued](#how-loot-is-valued). |
 | `locks:generation_blacklist` | block tag (datapack) | empty | automatic generation | `/reload` applies tag changes. |
 | `locks:barrel_targets` | block tag (datapack) | empty | barrel targets | The block entity must also be a loot container. |
+| `Enable Door Compatibility`, `Enable Macaw's Doors` ... `Enable Create Doors` | server, `[Compatibility.Doors]` | `true` | new door locks only | Existing door locks stay enforced either way. |
+| `Max Door Members`, `Max Door Operation Blocks`, `Max Door Span` | server, `[Compatibility.Doors]` | 1,024 / 2,048 / 64 | door resolution and operations | Hard maximums 4,096 / 8,192 / 256. Manual selections keep `Max Lockable Volume`. |
+| `Log Door Compatibility Diagnostics` | server, `[Compatibility.Doors]` | `false` | logging | Rate-limited, one line per reason every 30 seconds. |
 
 Server config changes reload while the server runs ([see above](#reloading)). Common config changes affect generation from the next generated chunk. Tag changes apply after `/reload`.
 
@@ -335,6 +341,12 @@ Server config changes reload while the server runs ([see above](#reloading)). Co
 - Enchantment frequency defaults reproduce the previous behaviour. Effect strength is untouched.
 - The NeoForge payload protocol stays `5`: no payload changed. A 1.7.5 client can still join a 1.8.0 server, but updating both is recommended.
 - Saves written by 1.8.0 add only an optional `Origin` tag on lock records and an optional `locks:pending_generated_locks` chunk attachment, which 1.7.5 ignores. Going back to 1.7.5 is not a tested or supported path.
+
+## Inspecting doors
+
+`/locks inspect door <pos>` explains a door without changing anything: which adapter claims the block, the door mod's installed version and whether Locks supports it, whether new locks are allowed on it, the door limits, how the door resolves (members, durable controls, anchor, bounds), every lock record touching it (plain or bound, locked or not, binding revision) and whether redstone or another automatic request would be refused right now. It never prints a combination, a key id or an owner. A door whose mod version is not supported is also named in the server log at startup.
+
+The door settings are in `[Compatibility.Doors]` of `locks-server.toml`. They only govern new door locks: lowering a limit or switching a mod off never unlocks or drops an existing lock. Set `Log Door Compatibility Diagnostics` to see, rate-limited, why a door request was refused.
 
 ## Limits and compatibility boundaries
 

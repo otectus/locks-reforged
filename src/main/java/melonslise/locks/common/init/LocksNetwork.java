@@ -7,6 +7,7 @@ import melonslise.locks.common.network.toclient.AddLockablePayload;
 import melonslise.locks.common.network.toclient.AddLockableToChunkPayload;
 import melonslise.locks.common.network.toclient.RemoveLockablePayload;
 import melonslise.locks.common.network.toclient.TryPinResultPayload;
+import melonslise.locks.common.network.toclient.UpdateLockableGeometryPayload;
 import melonslise.locks.common.network.toclient.UpdateLockablePayload;
 import melonslise.locks.common.network.toserver.TryPinPayload;
 import melonslise.locks.common.storage.ChunkLockData;
@@ -37,9 +38,10 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 @EventBusSubscriber(modid = Locks.ID)
 public final class LocksNetwork
 {
-	// Version 5 adds container identity, request sequences and authoritative progress to the NeoForge wire format. The registrar version is exact-match, so a
+	// Version 5 adds container identity, request sequences and authoritative progress to the NeoForge wire format; version 6
+	// (1.8.1) adds optional door bindings to lock records and the geometry update. The registrar version is exact-match, so a
 	// mismatched client is refused at the handshake instead of decoding bad state.
-	private static final String PROTOCOL_VERSION = "5";
+	private static final String PROTOCOL_VERSION = "6";
 
 	private LocksNetwork() {}
 
@@ -51,6 +53,7 @@ public final class LocksNetwork
 		registrar.playToClient(AddLockableToChunkPayload.TYPE, AddLockableToChunkPayload.STREAM_CODEC, LocksNetwork::handleAddLockableToChunk);
 		registrar.playToClient(RemoveLockablePayload.TYPE, RemoveLockablePayload.STREAM_CODEC, LocksNetwork::handleRemoveLockable);
 		registrar.playToClient(UpdateLockablePayload.TYPE, UpdateLockablePayload.STREAM_CODEC, LocksNetwork::handleUpdateLockable);
+		registrar.playToClient(UpdateLockableGeometryPayload.TYPE, UpdateLockableGeometryPayload.STREAM_CODEC, LocksNetwork::handleUpdateLockableGeometry);
 		registrar.playToClient(TryPinResultPayload.TYPE, TryPinResultPayload.STREAM_CODEC, LocksNetwork::handleTryPinResult);
 		registrar.playToServer(TryPinPayload.TYPE, TryPinPayload.STREAM_CODEC, LocksNetwork::handleTryPin);
 	}
@@ -104,6 +107,20 @@ public final class LocksNetwork
 			if(lkb == lkbs.defaultReturnValue())
 				return;
 			lkb.lock.setLocked(payload.locked());
+		});
+	}
+
+	private static void handleUpdateLockableGeometry(UpdateLockableGeometryPayload payload, IPayloadContext context)
+	{
+		context.enqueueWork(() ->
+		{
+			LockableHandler handler = LocksLevelServices.get(context.player().level());
+			Int2ObjectMap<Lockable> lkbs = handler.getLoaded();
+			Lockable lkb = lkbs.get(payload.id());
+			if(lkb == lkbs.defaultReturnValue())
+				return;
+			// The client moves its own chunk storages exactly as the server did; it never loads anything.
+			handler.updateGeometry(lkb, payload.binding());
 		});
 	}
 

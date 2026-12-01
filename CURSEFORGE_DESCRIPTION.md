@@ -104,6 +104,8 @@ A wrong pin always costs at least 1 durability, so no combination of enchantment
 ### Full Protection
 Locked doors cannot be opened by villagers or any other door-opening AI — including modded NPCs that drive a vanilla or subclassed door. Closing a locked door is still allowed; only opening is refused. Re-locking an open door closes it, so a door can never stand open while its lock reports locked.
 
+**Whole doors, any door.** A lock on a door covers the whole door — both halves, every third of a tall door, every panel of a garage door or portcullis, every block of a big door, and its double-door partner — and keeps working while the door opens, closes or (Macaw's garage doors) retracts its panels. Clicks on any part, redstone, AI and other mods' double-door features are all checked. A door is closed and verified before a lock is placed or relocked; if it cannot close, you keep the lock item and are told why.
+
 Locked blocks are also protected from:
 - Redstone activation (an unlocked door reacts to its redstone normally again)
 - Hopper extraction, and mods that cached the container's item handler before it was locked
@@ -147,6 +149,7 @@ When your pack already has a steel economy, Locks **detects it and steps aside**
 - **Curios** *(optional)* — the Key Ring works from a curio slot without occupying your hand.
 - **Carry On** *(optional)* — locks travel with a block you pick up and carry. Configurable: whether locked blocks may be carried at all, whether carrying one requires authorization, and whether picking up part of a multi-block lock is refused.
 - **Respawning Structures** *(optional)* — respawned structures get their chests, barrels and (if enabled) doors relocked with the world-generation rules; player-placed locks are left alone.
+- **Door mods** *(optional, NeoForge 1.21.1 releases)* — **Macaw's Doors** 1.1.2 and 1.1.5 (garage doors, portcullises, Japanese, stable and plain doors), **Dramatic Doors** 1.21.1-3.3.x, **Quark** 4.1 and **Double Doors** 7.x double-door opening, **ManyIdeas Doors** (Core 3.0.x–3.1.x, big doors included) and **Create** 6.0 stationary sliding doors. Contraptions never move a locked door. Untested versions are reported in the server log and new locks on their doors are refused.
 - **Apotheosis and other structure mods** *(optional)* — their loot chests are valued from their real loot tables, Placebo stack entries included, and locked like any other structure chest; loot still rolls only when a chest is opened. Tested with Apotheosis on Forge 1.20.1; not yet run with its 1.21.1 releases.
 - **Lootr** *(optional)* — locking containers that are already Lootr containers when generation finds them is opt-in (`Include Lootr Containers`); they are independent single locks, and ordinary double chests in the same pack keep one joined lock.
 - **C2ME and other async-chunk mods** — chunk lockable data is parsed off-thread safely and handed to the world on the main thread, so async chunk loading does not deadlock or drop locks.
@@ -299,7 +302,7 @@ All settings are customizable via config files in `config/`. A copy of `locks-se
 
 ## Version and Upgrades
 
-**Locks Reforged 1.8.0**, aligned with the Forge 1.20.1 release: the `/locks` administration commands, enchantment controls, generated barrel and door locks, and locks for modded structures' loot containers. It also includes the 1.7.5 changes: secret combinations, safe picking-session sequencing, independent structure locks and retained failed Carry On transfers. Existing keys and ownership are preserved; combinations derived from public IDs by 1.7.4 and older reroll once. Back up worlds before upgrading Minecraft. See the project README and validation notes for the legacy-world QA checklist.
+**Locks Reforged 1.8.1**, aligned with the Forge 1.20.1 release: locks that protect whole doors, with compatibility for the door mods listed above. It includes 1.8.0's `/locks` administration commands, enchantment controls, generated barrel and door locks, and locks for modded structures' loot containers. It also includes the 1.7.5 changes: secret combinations, safe picking-session sequencing, independent structure locks and retained failed Carry On transfers. Existing keys and ownership are preserved; combinations derived from public IDs by 1.7.4 and older reroll once. Back up worlds before upgrading Minecraft. See the project README and validation notes for the legacy-world QA checklist.
 
 ## Requirements
 
@@ -307,9 +310,9 @@ All settings are customizable via config files in `config/`. A copy of `locks-se
 - NeoForge **21.1.248** or later in the 21.1 series
 - Java **21**
 
-Optional: **Curios for NeoForge** (9.x; built against 9.5.1), **Carry On for NeoForge 1.21.1** (built against 2.2.6.13). Neither is required.
+Optional: **Curios for NeoForge** (9.x; built against 9.5.1), **Carry On for NeoForge 1.21.1** (built against 2.2.6.13), and the door mods listed under Mod Compatibility. None is required.
 
-**Multiplayer note:** client and server need the same Locks Reforged network protocol (currently `5` on NeoForge, unchanged since 1.7.5). It is checked at the handshake, and a mismatched connection is refused cleanly rather than misbehaving later. Running the same release on both sides is recommended.
+**Multiplayer note:** client and server need the same Locks Reforged network protocol (currently `6` on NeoForge, since 1.8.1). It is checked at the handshake, and a mismatched connection is refused cleanly rather than misbehaving later. Running the same release on both sides is recommended.
 
 ---
 

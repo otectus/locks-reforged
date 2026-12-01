@@ -18,6 +18,9 @@ Locks is a small, but unique Minecraft mod that introduces flexible and universa
 # NeoForge reads the mixin configs from here, not from a MixinConfigs manifest attribute.
 [[mixins]]
 config="locks.mixins.json"
+# Optional door-mod hooks; each is applied only for its verified mod version (DoorCompatMixinPlugin).
+[[mixins]]
+config="locks_doors.mixins.json"
 ${carryon_mixin_config}
 [[accessTransformers]]
 file="META-INF/accesstransformer.cfg"

@@ -1,6 +1,94 @@
-# Locks Reforged 1.8.0 — validation status
+# Locks Reforged 1.8.1 — validation status
 
-This file describes the NeoForge 1.21.1 release. The first section covers the 1.8.0 parity port; the sections after it are the 1.7.5 parity audit aligned to Forge 1.20.1 commit `51b7a7d`, which still apply. It supersedes the initial port's stale 1.8.0/1.7.4 status and the historical checklists.
+This file describes the NeoForge 1.21.1 release. The first section covers the 1.8.1 door-compatibility parity port, the second the 1.8.0 parity port; the sections after them are the 1.7.5 parity audit aligned to Forge 1.20.1 commit `51b7a7d`, which still apply. It supersedes the initial port's stale 1.8.0/1.7.4 status and the historical checklists.
+
+## Door Compatibility: 1.8.1 parity with Forge 1.20.1
+
+Everything in Locks Reforged 1.8.1 for Forge 1.20.1 is ported: door bindings on lock records, the operation guards, the
+door adapters and their optional mod hooks, `/locks inspect door`, `/locks ensure` on modded doors, the
+`[Compatibility.Doors]` config section, the geometry update and the dev-only `/locksdev` harness. A lock on a recognised
+door binds the whole door and is checked on every path that opens it. Adapters live in `common/compat/door/` (pure
+planners in `plan/`), optional mod hooks in `mixin/compat/door/` with their own config (`locks_doors.mixins.json`, gated
+by `DoorCompatMixinPlugin` and listed in `neoforge.mods.toml`), and the operation boundary in `BlockStateBaseMixin`.
+
+**NeoForge differences:** the click guard hooks 1.21's `BlockStateBase#useItemOn` and `#useWithoutItem`, each only for door
+classes that implement that half themselves (`DoorAdapterRegistry#handlesUseItemOn`), and the neighbour guard hooks
+`#handleNeighborChanged`. Hooks target Mojang names only (no SRG aliases). Lock storage goes through `LocksLevelServices`
+and `ChunkLockData`, with `LockableHandler#updateGeometry` moving a record between chunk attachments; the geometry update
+is `UpdateLockableGeometryPayload` and the protocol is `6`. Bound doors invalidate block capabilities on their members
+only. Forge's `Player#canReach` checks are `canInteractWithBlock`.
+
+| Mod (NeoForge 1.21.1) | Verified against | Support |
+|---|---|---|
+| Macaw's Doors | 1.1.5 (Modrinth `u7BRX44F`), 1.1.2 (`4EOKyL43`) | Garage doors and portcullises (retracting in 1.1.5, persistent in 1.1.2), Japanese/stable doors, 193 plain doors; garage code and 245-block registry identical to the Forge releases. Any other version: unsupported, logged, new locks refused. |
+| Dramatic Doors | 1.21.1-3.3.2 (bytecode also checked for 3.3.1) | Tall, short and Create-style tall doors (`com.fizzware.dramaticdoors.neoforge.blocks`, plus the Create add-on doors); coupling helper; tooth-door tick. Accepted: 1.21.1-3.3.x. |
+| Quark | 4.1-486 with Zeta 1.1-40 (bytecode also checked for 4.1-488) | Double-door requests validated; neighbour leaf checked through `useWithoutItem`. Accepted: 4.1-x. Quark 4.1-487 and later require NeoForge 21.1.252 or newer. |
+| Double Doors | 7.5 with Collective 8.71 (bytecode also checked for 7.4) | Per-target checks on its direct state writes (`doubledoors_common_neoforge`); 7.5 opens doors through their setter. Accepted: 7.x. |
+| ManyIdeas Doors / Core | Doors 2.0.2 with Core 3.1.0 and Recipes Library 4.0.2 (the hooks target Core; Core 3.0.0's targets also checked) | Big doors (binding), small double doors, redstone-key mode guard. Accepted Core: 3.0.x to 3.1.x. |
+| Create | 6.0.10 (bytecode also checked for 6.0.0 and 6.0.8) | Stationary sliding/folding doors; contraptions refuse locked blocks and door locks. Accepted: 6.0.x. |
+
+**Verified (runtime):**
+- Dev dedicated server, fake-player interactions through the real server path (`/locksdev`, dev-only source set
+  `src/devtest`, run with `-PdoorProfile=...`), with Macaw's 1.1.5, Dramatic Doors, Double Doors, ManyIdeas, Create and
+  Quark installed together: all nine door adapters report active and all eleven hooks for those versions applied.
+  - Macaw's 1.1.5 (27 checks, on a fresh world): close natively without a lock; sneak-place on a lower panel binds 20
+    members/5 controls; another player cannot open from any panel, top or side, with an empty hand or an item; redstone
+    beside a panel and at the native probe below the bottom panel refused; locked panel unbreakable; key unlock from a
+    lower panel; sustained power opens it on unlock; retraction keeps the record with no drop; three unlocked open/close
+    cycles; relocking an open door closes it first and the binding follows the regenerated panels; Awareness owner opens
+    while locked, others and redstone refused; wooden portcullis lockable with the default config; stepped arch (12
+    members, 3 controls) bound whole and refused from its tallest top and lowest panel; creative breaking a panel keeps
+    the lock; destroying every control drops the lock exactly once. After a restart (6): same record, binding (19
+    members after the creative break) and protection, Awareness door included.
+  - Door limits changed live (5): an open garage whose closed footprint exceeds `Max Door Members` is refused untouched;
+    a relock whose close needs more writes than `Max Door Operation Blocks` leaves the lock open and the door untouched,
+    and `/locks relock` reports it; restoring the limits lets the same relock close and lock it.
+  - Dramatic Doors 3.3.2 + Double Doors 7.5 (12): tall door locked from its upper third covers all three; no third opens
+    it; redstone at the upper third refused; an unlocked partner opens alone while its coupling leaves the locked leaf
+    shut, and the pair opens together once unlocked. Double Doors opens the unlocked vanilla leaf while the locked one
+    stays shut; both open once unlocked; easy lock on a valid vanilla pair covers both leaves.
+  - ManyIdeas Doors 2.0.2 + Core 3.1.0 (7): a big door placed by its item resolves through ManyIdeas' own geometry; one
+    lock binds all 16 blocks; no block opens it; redstone refused; unlocked by key it opens natively; small double doors
+    use their own adapter and a locked leaf stops the pair.
+  - `/locks ensure` and redstone (15): garage, ManyIdeas big door, Create sliding door, Dramatic tall door, Macaw
+    Japanese door and ManyIdeas double door, as in the production list below.
+  - Structure template (4): a structure block saves a locked stepped arch; `/place template` creates a new bound record
+    over the whole copy, the original keeps its own, and the copy protects every column.
+  - Macaw's 1.1.2, own run (8): persistent family detected; one lock binds 10 members including a diagonal panel; no
+    panel, diagonal included, opens it; redstone refused; placing a garage block against the locked door refused; key
+    unlock, native open, relock closes every panel; locked panel unbreakable.
+- Production jar (`locks_reforged-neoforge-1.21.1-1.8.1.jar`) on a NeoForge 21.1.248 dedicated server with Macaw's 1.1.5,
+  Dramatic Doors 3.3.2, Double Doors 7.5 + Collective, Quark 4.1-486 + Zeta, ManyIdeas Doors 2.0.2 + Core 3.1.0 + Recipes
+  Library 4.0.2 and Create 6.0.10 installed together (15): all nine door adapters report active, which requires each
+  one's hooks to have applied in production, and Create's movement check registered; `/locks ensure` closes and binds a
+  garage, a ManyIdeas big door (16 blocks), a Create sliding door, a Dramatic tall door, a Macaw Japanese door and a
+  ManyIdeas double door; redstone refused on each; unlock under sustained power opens the garage; relock closes it again;
+  ManyIdeas' own pairing cannot drive a locked leaf from its unlocked partner and opens both once unlocked. The same jar
+  with no door mod (4): loads cleanly, vanilla door lock, redstone refusal, unlock and `/locks inspect door` work.
+
+**Not yet run (manual QA):**
+- Two players on an integrated client and a dedicated server: lock rendering at the attachment of a tall or open garage,
+  HUD tooltip, lock picking reach and Auto-Pick on a garage, key rings, Curios rings and the Master Key on bound doors,
+  offhand clicks, shocking on refused garage clicks.
+- Quark's client-driven double doors (needs a client: the message path cannot be driven from the server); only its hook
+  application is verified. Double Doors 7.4's direct door writes were checked in its bytecode, not in game.
+- Villager and other AI against Macaw's Japanese doors, Create stations/elevators against locked world doors, Create
+  contraption assembly refusal in game, Dramatic Doors' tooth door with Blueprint, ManyIdeas' player door sensor and
+  redstone-key GUI.
+- Chunk borders, unloaded columns and reverse chunk load order for bound doors; C2ME; explosions and pistons against
+  garage panels; Carry On against a garage; structure templates with rotation and mirroring.
+- Upgrading a world from Macaw's 1.1.2 to 1.1.5 in game (the migration is covered by planner tests only), and adoption
+  of a pre-1.8.1 manual lock on a garage.
+
+**Limitations:**
+- Doors moving on Create contraptions are not supported: assembling a locked door, a bound door or a door carrying a lock
+  is refused, and the lock stays where it was.
+- Only the listed versions are supported. Any other version of a listed mod logs an error at startup, and new locks on
+  its doors are refused; existing locks keep their data and whatever protection the remaining hooks give. Return to a
+  supported version, or unlock and remove those locks there.
+- Macaw's 1.1.5 itself writes a stale state back after a redstone toggle (a stray panel, or a top reading closed over an
+  open door). Locks models it and never relies on the top's flag, but does not change Macaw's behaviour.
+- A world saved by 1.8.1 opened with an older build sees bound door locks as plain locks over their bounding box.
 
 ## 1.8.0 parity with Forge 1.20.1
 
@@ -60,7 +148,7 @@ Dedicated-server startup, resource reload, save and graceful shutdown have been 
 
 ## Preserved Forge boundaries
 
-- Door-opening protection guards the vanilla `DoorBlock` API. Mods that write door state directly need their own integration. Mob destruction such as zombies breaking doors remains outside the player break event used by the reference release. *1.8.0: zombies are now stopped from breaking locked doors through `LivingDestroyBlockEvent` while `Protect Lockables` is on; mods that break or replace doors by other means are still not covered.*
+- Door-opening protection guards the vanilla `DoorBlock` API. Mods that write door state directly need their own integration. Mob destruction such as zombies breaking doors remains outside the player break event used by the reference release. *1.8.0: zombies are now stopped from breaking locked doors through `LivingDestroyBlockEvent` while `Protect Lockables` is on; mods that break or replace doors by other means are still not covered. 1.8.1: the door mods under Door Compatibility are guarded at their own entry points and at the block-state dispatcher; other mods that write door state directly still need their own integration.*
 - Automation protection covers item handlers and vanilla containers; fluids and energy are outside the original scope.
 - The loaded lock index, numeric IDs, cross-chunk canonicalization and observer model follow Forge 1.7.5. This audit does not introduce the separately proposed future revision/tombstone/UUID persistence redesign.
 - Lock removal deliberately loads every occupied server chunk to clear its saved copy. General protection queries remain non-blocking.
@@ -69,6 +157,6 @@ Dedicated-server startup, resource reload, save and graceful shutdown have been 
 
 ## Build and upgrade requirements
 
-Use Java 21, Minecraft 1.21.1 and NeoForge 21.1.248 or newer in the 21.1 series. The release filename is `locks_reforged-neoforge-1.21.1-1.8.0.jar`. To include Carry On support, vendor one compatible jar in `libs/` and run `./gradlew clean test build -PrequireCarryOn=true`.
+Use Java 21, Minecraft 1.21.1 and NeoForge 21.1.248 or newer in the 21.1 series. The release filename is `locks_reforged-neoforge-1.21.1-1.8.1.jar`. To include Carry On support, vendor one compatible jar in `libs/` and run `./gradlew clean test build -PrequireCarryOn=true`.
 
-Both peers need this NeoForge build (protocol 5). Forge protocol 4 and the initial NeoForge protocol 4 are incompatible. Back up worlds before upgrading Minecraft. The combination migration preserves credentials and ownership, but intentionally replaces combinations previously derivable from public IDs. Downgrading to the old code is unsupported.
+Both peers need this NeoForge build (protocol 6, since 1.8.1). The Forge protocols (4, and 5 since Forge 1.8.1), the initial NeoForge protocol 4 and NeoForge protocol 5 (1.7.5 to 1.8.0) are incompatible. A world saved by 1.8.1 opened with an older build sees bound door locks as plain locks over their bounding box. Back up worlds before upgrading Minecraft. The combination migration preserves credentials and ownership, but intentionally replaces combinations previously derivable from public IDs. Downgrading to the old code is unsupported.

@@ -7,6 +7,12 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import melonslise.locks.common.compat.door.DoorAdapterRegistry;
+import melonslise.locks.common.compat.door.DoorBinding;
+import melonslise.locks.common.compat.door.DoorBindingReconciler;
+import melonslise.locks.common.compat.door.DoorCompat;
+import melonslise.locks.common.compat.door.DoorLockService;
+import melonslise.locks.common.compat.door.DoorOperationContext;
 import melonslise.locks.common.config.LocksServerConfig;
 import melonslise.locks.common.storage.LockableHandler;
 import melonslise.locks.common.storage.LocksLevelServices;
@@ -19,6 +25,20 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
+/**
+ * Deferred cleanup of locks whose block was replaced by something that cannot be locked.
+ *
+ * <p>Door-aware since 1.8.1. A garage door retracting its panels replaces them with air as a matter of course; that is
+ * not the destruction of the locked object. So:
+ * <ul>
+ * <li>a lock with a door binding is never popped here: the change only queues one coalesced reconciliation of that
+ * record, which follows the door's panels and drops the lock (once) only when no durable control survives;</li>
+ * <li>a plain lock on a recognised door is kept when the change was an expected transition of an operation Locks
+ * authorized (the evidence is captured now, synchronously, and carried into the deferred task, since the scope that
+ * vouched for it has ended by then);</li>
+ * <li>everything else behaves exactly as before.</li>
+ * </ul>
+ */
 @Mixin(ServerLevel.class)
 public class ServerLevelMixin
 {
@@ -29,22 +49,43 @@ public class ServerLevelMixin
 			return;
 		ServerLevel world = (ServerLevel) (Object) this;
 		BlockPos immutablePos = pos.immutable();
+		// Evidence must be read now: by the time the deferred task runs, the operation's scope is long closed.
+		boolean expectedDoorTransition = DoorOperationContext.expectsChange(world, immutablePos)
+			&& (DoorAdapterRegistry.adapterFor(oldState) != null || DoorAdapterRegistry.adapterFor(newState) != null);
 		world.getServer().tell(new TickTask(world.getServer().getTickCount() + 1, () ->
 		{
-			if(LocksServerConfig.canLock(world, immutablePos))
-				return;
 			// The handler is a side table now instead of a level capability; getExisting so a level that never
 			// held a lockable is not given one from inside a block update.
 			LockableHandler handler = LocksLevelServices.getExisting(world);
 			if(handler == null)
 				return;
 			Int2ObjectMap<Lockable> chunkLockables = handler.getInChunk(immutablePos);
-			if(chunkLockables == null)
+			if(chunkLockables == null || chunkLockables.isEmpty())
 				return;
+			boolean lockable = LocksServerConfig.canLock(world, immutablePos);
 			IntArrayList toRemove = new IntArrayList();
 			for(Lockable lkb : chunkLockables.values())
-				if(lkb.bb.intersects(immutablePos))
-					toRemove.add(lkb.id);
+			{
+				DoorBinding binding = lkb.binding;
+				if(binding != null)
+				{
+					// The bound door's own reconciliation decides; a change in one of its columns (a panel appearing
+					// below a control, outside the current bounds) concerns it too.
+					if(lkb.bb.intersects(immutablePos) || inColumn(binding, immutablePos))
+						DoorBindingReconciler.request(world, lkb.id);
+					continue;
+				}
+				if(!lkb.bb.intersects(immutablePos) || lockable)
+					continue;
+				if(expectedDoorTransition)
+				{
+					// Kept, and adopted into a door binding when its association is unambiguous.
+					DoorCompat.diagnostic("retained:" + lkb.id, "Kept plain lock {} through an authorized door transition at {}", lkb.id, immutablePos.toShortString());
+					DoorLockService.tryAdopt(world, lkb);
+					continue;
+				}
+				toRemove.add(lkb.id);
+			}
 			for(int i = 0; i < toRemove.size(); i++)
 			{
 				Lockable lkb = handler.getLoaded().get(toRemove.getInt(i));
@@ -55,5 +96,15 @@ public class ServerLevelMixin
 				handler.remove(lkb.id);
 			}
 		}));
+	}
+
+	/** Whether a position lies in one of the binding's control columns, within the door span below its control. */
+	private static boolean inColumn(DoorBinding binding, BlockPos pos)
+	{
+		int span = DoorCompat.limits().maxSpan();
+		for(long control : binding.controls())
+			if(BlockPos.getX(control) == pos.getX() && BlockPos.getZ(control) == pos.getZ() && pos.getY() <= BlockPos.getY(control) && pos.getY() >= BlockPos.getY(control) - span)
+				return true;
+		return false;
 	}
 }

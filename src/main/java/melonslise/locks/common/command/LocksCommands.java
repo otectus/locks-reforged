@@ -112,7 +112,8 @@ public final class LocksCommands
 					.then(Commands.argument("lock_item", ResourceLocationArgument.id())
 						.suggests(LOCK_ITEMS)
 						.executes(LocksCommands::ensure))))
-			.then(LocksGenerationCommands.node()));
+			.then(LocksGenerationCommands.node())
+			.then(LocksDoorCommands.node()));
 	}
 
 	// ---- Point commands -----------------------------------------------------------------------------------------

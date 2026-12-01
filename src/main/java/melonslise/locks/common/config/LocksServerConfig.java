@@ -7,6 +7,7 @@ import java.util.regex.Pattern;
 import com.google.common.collect.Lists;
 
 import melonslise.locks.Locks;
+import melonslise.locks.common.compat.door.DoorLimits;
 import melonslise.locks.common.enchantment.AcquisitionSource;
 import melonslise.locks.common.enchantment.EnchantmentPolicy;
 import melonslise.locks.common.enchantment.LocksEnchantmentKind;
@@ -113,6 +114,17 @@ public class LocksServerConfig
 	public static final ModConfigSpec.BooleanValue CARRYON_REQUIRE_AUTH;
 	public static final ModConfigSpec.BooleanValue CARRYON_DENY_PARTIAL_MULTIBLOCK;
 	public static final ModConfigSpec.BooleanValue CARRYON_LOG_TRANSFERS;
+
+	// Compatibility — doors
+	public static final ModConfigSpec.BooleanValue DOOR_COMPAT_ENABLE;
+	public static final ModConfigSpec.BooleanValue DOOR_DISCOVER_MACAW;
+	public static final ModConfigSpec.BooleanValue DOOR_DISCOVER_DRAMATIC;
+	public static final ModConfigSpec.BooleanValue DOOR_DISCOVER_MANYIDEAS;
+	public static final ModConfigSpec.BooleanValue DOOR_DISCOVER_CREATE;
+	public static final ModConfigSpec.IntValue MAX_DOOR_MEMBERS;
+	public static final ModConfigSpec.IntValue MAX_DOOR_OPERATION_BLOCKS;
+	public static final ModConfigSpec.IntValue MAX_DOOR_SPAN;
+	public static final ModConfigSpec.BooleanValue LOG_DOOR_DIAGNOSTICS;
 
 	// Rebuilt whole on every server-config load and published through volatile fields, because world generation reads
 	// them from worker threads (generated locks must be lockable blocks, see canLock(BlockState)).
@@ -417,6 +429,46 @@ public class LocksServerConfig
 			.comment("Log every Carry On lock capture/restore to the server log. Useful for debugging.")
 			.define("Log Carry On Lock Transfers", false);
 		cfg.pop(); // CarryOn
+		cfg.comment("Door-aware locking. A lock on a recognised door covers the whole door (both halves, every third, a garage door's",
+				"connected panels, a big door's blocks, a paired leaf), survives the door opening and closing, and is checked on every",
+				"path that can open it: clicks, redstone, mob AI, scheduled ticks and other mods' double-door features.",
+				"Supported: vanilla-style doors and their subclasses; Macaw's Doors 1.1.2 and 1.1.5 (garage doors, portcullises,",
+				"Japanese, sliding-glass and stable doors); Dramatic Doors 1.21.1-3.3.x; Quark 4.1 and Double Doors 7.x double-door",
+				"opening; ManyIdeas Core 3.0 to 3.1.x doors; Create 6.0 stationary sliding doors (a contraption never moves a locked",
+				"door). An installed version outside these is reported in the log, and new locks on its doors are refused.",
+				"These switches only control NEW door locks. Locks already placed keep being enforced whatever they are set to;",
+				"lowering a limit never unlocks or removes an existing lock.").push("Doors");
+		DOOR_COMPAT_ENABLE = cfg
+			.comment("Master switch for new door-aware locks on modded doors. Vanilla-style doors always lock whole.")
+			.define("Enable Door Compatibility", true);
+		DOOR_DISCOVER_MACAW = cfg
+			.comment("Allow new locks on Macaw's Doors garage doors, portcullises and Japanese/stable doors.")
+			.define("Enable Macaw's Doors", true);
+		DOOR_DISCOVER_DRAMATIC = cfg
+			.comment("Allow new locks on Dramatic Doors tall and short doors.")
+			.define("Enable Dramatic Doors", true);
+		DOOR_DISCOVER_MANYIDEAS = cfg
+			.comment("Allow new locks on ManyIdeas big doors and double doors.")
+			.define("Enable ManyIdeas Doors", true);
+		DOOR_DISCOVER_CREATE = cfg
+			.comment("Allow new locks on Create's stationary sliding and folding doors.")
+			.define("Enable Create Doors", true);
+		MAX_DOOR_MEMBERS = cfg
+			.comment("Most blocks one recognised door may consist of, counting every panel of a closed garage door, not just its top row.",
+				"Separate from 'Max Lockable Volume', which still limits manual selections. Hard maximum " + DoorLimits.HARD_MAX_MEMBERS + ".")
+			.defineInRange("Max Door Members", DoorLimits.DEFAULTS.maxMembers(), 1, DoorLimits.HARD_MAX_MEMBERS);
+		MAX_DOOR_OPERATION_BLOCKS = cfg
+			.comment("Most blocks one opening, closing or redstone update of a door may generate, remove or change. A request over this",
+				"is refused while a lock is involved. Hard maximum " + DoorLimits.HARD_MAX_OPERATION_BLOCKS + ".")
+			.defineInRange("Max Door Operation Blocks", DoorLimits.DEFAULTS.maxOperationBlocks(), 1, DoorLimits.HARD_MAX_OPERATION_BLOCKS);
+		MAX_DOOR_SPAN = cfg
+			.comment("Largest extent of one door along any axis, in blocks. Also bounds how far a garage panel column may reach down.",
+				"Hard maximum " + DoorLimits.HARD_MAX_SPAN + ".")
+			.defineInRange("Max Door Span", DoorLimits.DEFAULTS.maxSpan(), 2, DoorLimits.HARD_MAX_SPAN);
+		LOG_DOOR_DIAGNOSTICS = cfg
+			.comment("Log technical details of refused or adjusted door operations (rate-limited). Players are never spammed either way.")
+			.define("Log Door Compatibility Diagnostics", false);
+		cfg.pop(); // Doors
 		cfg.pop(); // Compatibility
 
 		SPEC = cfg.build();

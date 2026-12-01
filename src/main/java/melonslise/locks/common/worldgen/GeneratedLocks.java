@@ -177,7 +177,7 @@ public final class GeneratedLocks
 			ChunkLockData storage = ChunkLockData.getExisting(world.getChunk(x, z));
 			if(storage != null)
 				for(Lockable lkb : storage.snapshot())
-					if(lkb.bb.intersects(bounds))
+					if(lkb.overlaps(bounds, null))
 						return true;
 			return false;
 		});

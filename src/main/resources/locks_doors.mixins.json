@@ -1,0 +1,26 @@
+{
+	"required": false,
+	"package": "melonslise.locks.mixin.compat.door",
+	"plugin": "melonslise.locks.mixin.compat.door.DoorCompatMixinPlugin",
+	"compatibilityLevel": "JAVA_21",
+	"mixins":
+	[
+		"create.SlidingDoorBlockMixin",
+		"doubledoors.DoubleDoorsUtilMixin",
+		"dramaticdoors.ShortDoorBlockMixin",
+		"dramaticdoors.TallCreateSlidingDoorBlockMixin",
+		"dramaticdoors.TallDoorBlockMixin",
+		"manyideas.BigDoorMixin",
+		"manyideas.DoubleDoorBlockMixin",
+		"manyideas.MultiBlockInvoker",
+		"mcwdoors.JapaneseDoorsMixin",
+		"mcwdoors.PersistentGarageDoorMixin",
+		"mcwdoors.RetractingGarageDoorMixin",
+		"quark.DoubleDoorOpeningModuleMixin"
+	],
+	"injectors":
+	{
+		"defaultRequire": 1
+	},
+	"minVersion": "0.8"
+}

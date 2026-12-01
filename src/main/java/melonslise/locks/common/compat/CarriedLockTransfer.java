@@ -54,6 +54,8 @@ public final class CarriedLockTransfer
 			return;
 
 		List<Lockable> lockables = LocksUtil.intersecting(level, pickupPos).collect(Collectors.toList());
+		// A door binding cannot travel with one carried block; the pickup gate refuses those, and this never moves one.
+		lockables.removeIf(lkb -> lkb.binding != null);
 		if (lockables.isEmpty())
 			return;
 

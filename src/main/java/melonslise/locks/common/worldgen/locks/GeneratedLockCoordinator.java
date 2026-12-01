@@ -287,7 +287,7 @@ public final class GeneratedLockCoordinator
 			ChunkLockData storage = ChunkLockData.getExisting(chunk);
 			if(storage != null)
 				for(Lockable lkb : storage.snapshot())
-					if(lkb.bb.intersects(bounds))
+					if(lkb.overlaps(bounds, null))
 						return true;
 			PendingGeneratedLocks pending = PendingGeneratedLocks.getExisting(chunk);
 			if(pending != null)
