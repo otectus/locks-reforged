@@ -126,6 +126,11 @@ public class LocksServerConfig
 	public static final ModConfigSpec.IntValue MAX_DOOR_SPAN;
 	public static final ModConfigSpec.BooleanValue LOG_DOOR_DIAGNOSTICS;
 
+	// Create item vaults and the mechanical crafter
+	public static final ModConfigSpec.BooleanValue CREATE_ENABLE_VAULTS;
+	public static final ModConfigSpec.IntValue CREATE_MAX_VAULT_LOCK_VOLUME;
+	public static final ModConfigSpec.BooleanValue CREATE_CRAFTER_PAIRING;
+
 	// Rebuilt whole on every server-config load and published through volatile fields, because world generation reads
 	// them from worker threads (generated locks must be lockable blocks, see canLock(BlockState)).
 	public static volatile Pattern[] lockableBlocks;
@@ -146,7 +151,8 @@ public class LocksServerConfig
 			.comment("Block tags whose members can be locked. Each entry is a tag resource location (e.g. 'locks:lockable'). The 'locks:lockable' tag is always included")
 			.defineList("Lockable Tags", Lists.newArrayList("locks:lockable"), e -> e instanceof String);
 		ALLOW_REMOVING_LOCKS = cfg
-			.comment("Open locks can be removed with an empty hand while sneaking")
+			.comment("Open locks can be removed with an empty hand while sneaking. A lock fixed in place by an administrator",
+				"('/locks ensure <pos> <lock_item> removable false') is never removable this way, whatever this is set to.")
 			.define("Allow Removing Locks", true);
 		PROTECT_LOCKABLES = cfg
 			.comment("Locked blocks cannot be destroyed in survival mode")
@@ -469,6 +475,24 @@ public class LocksServerConfig
 			.comment("Log technical details of refused or adjusted door operations (rate-limited). Players are never spammed either way.")
 			.define("Log Door Compatibility Diagnostics", false);
 		cfg.pop(); // Doors
+		cfg.comment("Create item vaults and mechanical crafters. Supported: Create 6.0.x for NeoForge 1.21.1 (verified against 6.0.10);",
+				"any other version is reported in the log, new vault locks are refused and crafters do not pair keys.",
+				"A lock on any block of an item vault protects the whole vault: automation can neither insert nor extract while it is",
+				"locked, and a vault carrying any lock (locked or not) cannot be extended, split with a wrench or moved by a",
+				"contraption until the lock is removed. Locks already placed keep being enforced whatever these are set to.").push("Create");
+		CREATE_ENABLE_VAULTS = cfg
+			.comment("Allow new locks on Create item vaults. Each lock covers one whole, complete vault.")
+			.define("Enable Create Vaults", true);
+		CREATE_MAX_VAULT_LOCK_VOLUME = cfg
+			.comment("Largest vault, in blocks, a new lock may cover. Applies to verified vaults only, instead of 'Max Lockable Volume',",
+				"which still limits manual selections. Create's largest vault is 3 x 3 x 9 = 81 blocks.")
+			.defineInRange("Max Vault Lock Volume", 81, 1, 81);
+		CREATE_CRAFTER_PAIRING = cfg
+			.comment("Let mechanical crafters pair keys (a key blank plus a lock or key): the crafter outputs the new key and returns the",
+				"source. When false, or on an unsupported Create version, such a craft is ejected and nothing is consumed.",
+				"Create's own 'allowRegularCraftingInCrafter' setting and recipe automation exclusions still apply.")
+			.define("Enable Mechanical Crafter Key Pairing", true);
+		cfg.pop(); // Create
 		cfg.pop(); // Compatibility
 
 		SPEC = cfg.build();

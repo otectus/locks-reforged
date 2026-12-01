@@ -6,12 +6,14 @@ import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
 
 import javax.annotation.Nullable;
 
 import melonslise.locks.common.init.LocksDataComponents;
+import melonslise.locks.common.key.Credential;
 import melonslise.locks.common.migration.LegacyStacks;
+import melonslise.locks.common.storage.KeyRingInventory;
+import melonslise.locks.common.storage.RingLayout;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
@@ -44,45 +46,62 @@ public final class LocksItemData
 		return data == null ? null : data.getUnsafe();
 	}
 
-	// ---- lock id ----
+	// ---- credential ----
 
-	public static OptionalInt getLockId(ItemStack stack)
+	/**
+	 * The stack's credential and its status, read without any change: the typed component first (modern, then legacy),
+	 * then an unmigrated 1.20.1 stack's {@code Credential} or {@code Id} key. A typed component is always well formed;
+	 * a legacy key of the wrong type or shape reads as malformed and is never replaced by a made-up credential.
+	 */
+	public static Credential.Read readCredential(ItemStack stack)
 	{
-		Integer id = stack.get(LocksDataComponents.LOCK_ID.get());
-		if(id != null)
-			return OptionalInt.of(id);
-		CompoundTag legacy = legacyTag(stack);
-		return legacy != null && legacy.contains(KEY_ID, Tag.TAG_INT) ? OptionalInt.of(legacy.getInt(KEY_ID)) : OptionalInt.empty();
-	}
-
-	public static boolean hasLockId(ItemStack stack)
-	{
-		return getLockId(stack).isPresent();
-	}
-
-	public static void setLockId(ItemStack stack, int id)
-	{
-		stack.set(LocksDataComponents.LOCK_ID.get(), id);
+		if(stack.isEmpty())
+			return Credential.read(null);
+		UUID modern = stack.get(LocksDataComponents.CREDENTIAL.get());
+		if(modern != null)
+			return new Credential.Read(Credential.Status.VALID, new Credential.Modern(modern));
+		Integer legacy = stack.get(LocksDataComponents.LOCK_ID.get());
+		if(legacy != null)
+			return new Credential.Read(Credential.Status.VALID, new Credential.Legacy(legacy));
+		return Credential.read(legacyTag(stack));
 	}
 
 	/**
-	 * Read-write counterpart used by the crafting and lock-creation paths. Never hand it a stack that might be
-	 * empty: a component set on ItemStack.EMPTY is discarded, so the freshly rolled id would be lost.
+	 * Writes a credential, removing the other format (and any unmigrated legacy key) so a stack never carries two. Never
+	 * hand it a stack that might be empty: a component set on ItemStack.EMPTY is discarded.
 	 */
-	public static int getOrSetLockId(ItemStack stack)
+	public static void writeCredential(ItemStack stack, Credential credential)
 	{
-		OptionalInt existing = getLockId(stack);
-		if(existing.isPresent())
-			return existing.getAsInt();
-		int id = ThreadLocalRandom.current().nextInt();
-		setLockId(stack, id);
-		return id;
+		if(credential instanceof Credential.Legacy legacy)
+		{
+			stack.remove(LocksDataComponents.CREDENTIAL.get());
+			stack.set(LocksDataComponents.LOCK_ID.get(), legacy.value());
+		}
+		else if(credential instanceof Credential.Modern modern)
+		{
+			stack.remove(LocksDataComponents.LOCK_ID.get());
+			stack.set(LocksDataComponents.CREDENTIAL.get(), modern.value());
+		}
+		CompoundTag legacyTag = legacyTag(stack);
+		if(legacyTag != null && (legacyTag.contains(Credential.KEY_LEGACY) || legacyTag.contains(Credential.KEY_MODERN)))
+			CustomData.update(DataComponents.CUSTOM_DATA, stack, tag ->
+			{
+				tag.remove(Credential.KEY_LEGACY);
+				tag.remove(Credential.KEY_MODERN);
+			});
 	}
 
-	public static ItemStack copyLockId(ItemStack from, ItemStack to)
+	/** The legacy integer credential only (lock_id, or an unmigrated "Id"); empty for a modern or missing one. */
+	public static OptionalInt getLockId(ItemStack stack)
 	{
-		setLockId(to, getOrSetLockId(from));
-		return to;
+		Credential.Read read = readCredential(stack);
+		return read.credential() instanceof Credential.Legacy legacy ? OptionalInt.of(legacy.value()) : OptionalInt.empty();
+	}
+
+	/** Pairs the stack with a legacy integer credential (old saves and tests). New credentials use writeCredential. */
+	public static void setLockId(ItemStack stack, int id)
+	{
+		writeCredential(stack, new Credential.Legacy(id));
 	}
 
 	// ---- open ----
@@ -115,6 +134,15 @@ public final class LocksItemData
 	public static void setLength(ItemStack stack, int length)
 	{
 		stack.set(LocksDataComponents.LOCK_LENGTH.get(), length);
+	}
+
+	/** Drops a baked pin count (and an unmigrated legacy one), so the item's tier decides again. */
+	public static void clearLength(ItemStack stack)
+	{
+		stack.remove(LocksDataComponents.LOCK_LENGTH.get());
+		CompoundTag legacy = legacyTag(stack);
+		if(legacy != null && legacy.contains(KEY_LENGTH))
+			CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.remove(KEY_LENGTH));
 	}
 
 	/** Bakes the registry length into the stack on first use, exactly as 1.7.4's getOrSetLength did. */
@@ -194,8 +222,17 @@ public final class LocksItemData
 		if(legacy == null)
 			return;
 
-		if(legacy.contains(KEY_ID, Tag.TAG_INT) && !stack.has(LocksDataComponents.LOCK_ID.get()))
-			stack.set(LocksDataComponents.LOCK_ID.get(), legacy.getInt(KEY_ID));
+		// The credential. A typed component always wins and is never replaced. A well-formed legacy one (the 1.20.1 integer
+		// "Id", or the 1.8.2 "Credential" UUID, which wins over a stray "Id" beside it) converts and goes. A malformed one on
+		// a stack without a typed credential stays exactly where it is, so the stack keeps reading as malformed instead of
+		// quietly becoming a fresh lock under a new credential that none of its keys match.
+		boolean typedCredential = stack.has(LocksDataComponents.CREDENTIAL.get()) || stack.has(LocksDataComponents.LOCK_ID.get());
+		Credential.Read legacyCredential = Credential.read(legacy);
+		boolean stripCredential = typedCredential || legacyCredential.valid();
+		if(!typedCredential && legacyCredential.credential() instanceof Credential.Modern modern)
+			stack.set(LocksDataComponents.CREDENTIAL.get(), modern.value());
+		else if(!typedCredential && legacyCredential.credential() instanceof Credential.Legacy legacyId)
+			stack.set(LocksDataComponents.LOCK_ID.get(), legacyId.value());
 		if(legacy.contains(KEY_OPEN) && !stack.has(LocksDataComponents.OPEN.get()))
 			stack.set(LocksDataComponents.OPEN.get(), legacy.getBoolean(KEY_OPEN));
 		if(legacy.contains(KEY_LENGTH, Tag.TAG_BYTE) && !stack.has(LocksDataComponents.LOCK_LENGTH.get()))
@@ -207,7 +244,11 @@ public final class LocksItemData
 
 		CustomData.update(DataComponents.CUSTOM_DATA, stack, tag ->
 		{
-			tag.remove(KEY_ID);
+			if(stripCredential)
+			{
+				tag.remove(KEY_ID);
+				tag.remove(Credential.KEY_MODERN);
+			}
 			tag.remove(KEY_OPEN);
 			tag.remove(KEY_LENGTH);
 			tag.remove(KEY_OWNER);
@@ -219,7 +260,13 @@ public final class LocksItemData
 		migrateKeyRing(stack, defaultProvider());
 	}
 
-	/** No-op unless the stack still carries a legacy Items list and a provider is available to parse it with. */
+	/**
+	 * No-op unless the stack still carries a legacy Items list and a provider is available to parse it with. Each entry
+	 * goes to its exact slot (a gap between two keys is padded, not closed up). Entries that cannot be used as they stand
+	 * (a missing, duplicate or out-of-range slot, or one already set aside by a Forge 1.8.2 build) are never dropped: they
+	 * go to the ring's quarantine, and the ring hands them back to its owner (KeyRingInventory#recoverQuarantine). Only an
+	 * entry whose item no longer exists stays behind, verbatim, under custom_data's "Quarantine".
+	 */
 	public static void migrateKeyRing(ItemStack stack, @Nullable HolderLookup.Provider provider)
 	{
 		if(provider == null || stack.isEmpty() || !stack.has(DataComponents.CUSTOM_DATA))
@@ -227,26 +274,59 @@ public final class LocksItemData
 		CompoundTag legacy = legacyTag(stack);
 		if(legacy == null || !legacy.contains(KEY_ITEMS, Tag.TAG_LIST))
 			return;
+		List<ItemStack> setAside = new ArrayList<>();
+		ListTag unknown = new ListTag();
 		if(!stack.has(LocksDataComponents.KEY_RING_CONTENTS.get()))
 		{
+			int size = stack.getItem() instanceof KeyRingItem ring ? ring.getSize() : 9;
 			ListTag list = legacy.getList(KEY_ITEMS, Tag.TAG_COMPOUND);
-			List<ItemStack> slots = new ArrayList<>();
-			for(int a = 0; a < list.size(); ++a)
+			RingLayout.Decoded<ItemStack> decoded = RingLayout.decode(list, size, entry ->
 			{
-				CompoundTag entry = list.getCompound(a);
-				int slot = entry.getInt(KEY_SLOT);
-				if(slot < 0 || slot >= 256)
-					continue;
-				CompoundTag stackTag = entry.copy();
-				stackTag.remove(KEY_SLOT);
-				// Slot positions are exact, so a gap between two keys is padded rather than closed up.
-				while(slots.size() <= slot)
-					slots.add(ItemStack.EMPTY);
-				slots.set(slot, ItemStack.parseOptional(provider, LegacyStacks.fix(stackTag)));
+				ItemStack item = parseLegacyEntry(provider, entry);
+				return item.isEmpty() ? null : item;
+			});
+			List<ItemStack> slots = new ArrayList<>(size);
+			for(int s = 0; s < size; ++s)
+			{
+				ItemStack item = decoded.at(s);
+				slots.add(item == null ? ItemStack.EMPTY : item);
 			}
 			stack.set(LocksDataComponents.KEY_RING_CONTENTS.get(), new KeyRingContents(slots));
+			for(int index : decoded.rejected())
+				sortAside(provider, list.getCompound(index), setAside, unknown);
 		}
-		CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.remove(KEY_ITEMS));
+		if(legacy.contains(KeyRingInventory.KEY_QUARANTINE, Tag.TAG_LIST))
+		{
+			ListTag held = legacy.getList(KeyRingInventory.KEY_QUARANTINE, Tag.TAG_COMPOUND);
+			for(int i = 0; i < held.size(); ++i)
+				sortAside(provider, held.getCompound(i), setAside, unknown);
+		}
+		KeyRingInventory.quarantine(stack, setAside);
+		CustomData.update(DataComponents.CUSTOM_DATA, stack, tag ->
+		{
+			tag.remove(KEY_ITEMS);
+			if(unknown.isEmpty())
+				tag.remove(KeyRingInventory.KEY_QUARANTINE);
+			else
+				tag.put(KeyRingInventory.KEY_QUARANTINE, unknown);
+		});
+	}
+
+	private static void sortAside(HolderLookup.Provider provider, CompoundTag entry, List<ItemStack> setAside, ListTag unknown)
+	{
+		ItemStack item = parseLegacyEntry(provider, entry);
+		if(item.isEmpty())
+			unknown.add(entry.copy());
+		else
+			setAside.add(item);
+	}
+
+	/** One 1.20.1 ring entry ({Slot, id, Count, tag}) as a stack, or EMPTY when its item does not exist. */
+	public static ItemStack parseLegacyEntry(HolderLookup.Provider provider, CompoundTag entry)
+	{
+		CompoundTag stackTag = entry.copy();
+		stackTag.remove(KEY_SLOT);
+		return ItemStack.parseOptional(provider, LegacyStacks.fix(stackTag));
 	}
 
 	@Nullable

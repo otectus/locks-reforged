@@ -104,4 +104,25 @@ public class LockRegionTest
 		Cuboid6i door = new Cuboid6i(new BlockPos(2, 64, 2), new BlockPos(2, 65, 2));
 		assertTrue(r.straddles(door), "the upper half is outside the slice, so the leaf must not be changed");
 	}
+
+	@Test
+	void theRegionAsACuboidKeepsItsInclusiveCorners()
+	{
+		LockRegion region = LockRegion.between(5, 70, -3, -2, 64, 4);
+		Cuboid6i box = region.toCuboid();
+		assertEquals(new Cuboid6i(-2, 64, -3, 6, 71, 5), box);
+		assertEquals(region.volume(), box.volume());
+	}
+
+	@Test
+	void recordsCrossingTheEdgeIntersectAndAreReportedAsBoundary()
+	{
+		LockRegion region = LockRegion.between(0, 0, 0, 15, 15, 15);
+		// A double chest whose far half sits just outside the selected region.
+		Cuboid6i crossing = new Cuboid6i(15, 5, 5, 17, 6, 6);
+		assertTrue(region.intersects(crossing), "area commands act on it whole");
+		assertTrue(region.straddles(crossing));
+		Cuboid6i outside = new Cuboid6i(16, 5, 5, 18, 6, 6);
+		assertFalse(region.intersects(outside));
+	}
 }

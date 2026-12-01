@@ -9,6 +9,7 @@ import melonslise.locks.common.network.toclient.RemoveLockablePayload;
 import melonslise.locks.common.network.toclient.TryPinResultPayload;
 import melonslise.locks.common.network.toclient.UpdateLockableGeometryPayload;
 import melonslise.locks.common.network.toclient.UpdateLockablePayload;
+import melonslise.locks.common.network.toserver.OpenEquippedRingPayload;
 import melonslise.locks.common.network.toserver.TryPinPayload;
 import melonslise.locks.common.storage.ChunkLockData;
 import melonslise.locks.common.storage.LockableHandler;
@@ -39,9 +40,11 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 public final class LocksNetwork
 {
 	// Version 5 adds container identity, request sequences and authoritative progress to the NeoForge wire format; version 6
-	// (1.8.1) adds optional door bindings to lock records and the geometry update. The registrar version is exact-match, so a
-	// mismatched client is refused at the handshake instead of decoding bad state.
-	private static final String PROTOCOL_VERSION = "6";
+	// (1.8.1) adds optional door bindings to lock records and the geometry update; version 7 (1.8.2) synchronizes a typed
+	// credential (legacy integer or 128-bit) and each record's removal policy, opens key ring screens bound to an exact
+	// slot, and lets the client ask to open its worn key ring. The registrar version is exact-match, so a mismatched client
+	// is refused at the handshake instead of decoding bad state.
+	private static final String PROTOCOL_VERSION = "7";
 
 	private LocksNetwork() {}
 
@@ -56,6 +59,7 @@ public final class LocksNetwork
 		registrar.playToClient(UpdateLockableGeometryPayload.TYPE, UpdateLockableGeometryPayload.STREAM_CODEC, LocksNetwork::handleUpdateLockableGeometry);
 		registrar.playToClient(TryPinResultPayload.TYPE, TryPinResultPayload.STREAM_CODEC, LocksNetwork::handleTryPinResult);
 		registrar.playToServer(TryPinPayload.TYPE, TryPinPayload.STREAM_CODEC, LocksNetwork::handleTryPin);
+		registrar.playToServer(OpenEquippedRingPayload.TYPE, OpenEquippedRingPayload.STREAM_CODEC, LocksNetwork::handleOpenEquippedRing);
 	}
 
 	private static void handleAddLockable(AddLockablePayload payload, IPayloadContext context)
@@ -106,6 +110,7 @@ public final class LocksNetwork
 			Lockable lkb = lkbs.get(payload.id());
 			if(lkb == lkbs.defaultReturnValue())
 				return;
+			lkb.removable = payload.removable();
 			lkb.lock.setLocked(payload.locked());
 		});
 	}
@@ -148,6 +153,15 @@ public final class LocksNetwork
 			if(payload.pin() < 0 || payload.pin() >= lpc.lockable.lock.getLength())
 				return;
 			lpc.tryPin(payload.pin(), payload.containerId(), payload.sequence());
+		});
+	}
+
+	private static void handleOpenEquippedRing(OpenEquippedRingPayload payload, IPayloadContext context)
+	{
+		context.enqueueWork(() ->
+		{
+			if(context.player() instanceof ServerPlayer sender)
+				melonslise.locks.common.container.KeyRingAccess.openEquipped(sender);
 		});
 	}
 }

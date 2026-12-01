@@ -17,7 +17,7 @@ This port preserves the original mod's license: **Attribution-NonCommercial 3.0 
 
 ## About This Port
 
-This NeoForge port follows Locks Reforged **1.8.1 for Forge 1.20.1**, including its door compatibility and the 1.8.0 generated-container work. It preserves the gameplay, content IDs and configuration while adapting storage, networking and enchantments to Minecraft 1.21.1. The loaders and network protocols are not interchangeable.
+This NeoForge port follows Locks Reforged **1.8.2 for Forge 1.20.1**, including its Create vault locks, datapack command semantics and key-system fixes, the 1.8.1 door compatibility and the 1.8.0 generated-container work. It preserves the gameplay, content IDs and configuration while adapting storage, networking and enchantments to Minecraft 1.21.1. The loaders and network protocols are not interchangeable.
 
 **Version:** `mod_version` in [`gradle.properties`](gradle.properties) | **Minecraft:** 1.21.1 | **NeoForge:** 21.1.248+ (21.1 series) | **Java:** 21
 
@@ -27,7 +27,7 @@ This NeoForge port follows Locks Reforged **1.8.1 for Forge 1.20.1**, including 
 Locks can be dynamically attached to **any** block in the game -- not just chests. This includes doors, trapdoors, furnaces, dispensers, hoppers, and blocks from other mods. Locks are spatial, meaning a single lock can cover multiple blocks at once.
 
 ### Lock Administration Commands
-Operators, the server console, command blocks and datapack functions can manage locks by coordinates with `/locks` (permission level 2): relock a lock with its old combination or a fresh one, unlock it, query or inspect it, relock every lock inside an arena box, and recreate a removed lock with `ensure`. Commands work on loaded chunks only, check everything before changing anything, and return integer results for `execute store`. A relock also ends any lock-picking attempt on that lock and closes open chest or barrel screens. Read-only `/locks generation inspect`, `stats` and `explain-loot` show what automatic lock generation decided and why. See the [administration guide](docs/ADMINISTRATION.md) and the runnable [arena reset example datapack](examples/arena_reset_datapack/README.md).
+Operators, the server console, command blocks and datapack functions can manage locks by coordinates with `/locks` (permission level 2): relock a lock with its old combination or a fresh one, unlock it, count or inspect locks at a target or in an area, relock every lock touching an arena box, and make sure a lock of a given type is there with `ensure` (optionally fixed in place, so players cannot take it off). A position selects its whole target: both halves of a double chest, a whole door, a whole Create vault. Commands work on loaded chunks only, check everything before changing anything, and return counts for `execute store result` (a repeated reset returns the same number). A relock also ends any lock-picking attempt on that lock, closes open container screens and stops cached automation handlers. Read-only `/locks generation inspect`, `stats` and `explain-loot` show what automatic lock generation decided and why. See the [command reference](docs/commands.md), the [administration guide](docs/ADMINISTRATION.md) and the runnable [arena reset example datapack](examples/arena_reset_datapack/README.md).
 
 ### Data-Driven Locks & Lock Picks
 All lock and lock pick types are defined via JSON files, making it easy to add custom items or tweak stats without touching code. The mod ships with seven default tiers of each (Wood through Netherite), but you can add your own through the config folder or override stats via datapacks.
@@ -57,7 +57,7 @@ All lock and lock pick types are defined via JSON files, making it easy to add c
 
 ### Keys and Key Pairing
 
-A Key Blank is uncut — it opens nothing until you pair it with a lock. Pairing copies the lock's ID onto the key, and it happens **before the lock is placed**:
+A Key Blank is uncut — it opens nothing until you pair it with a lock. Pairing copies the lock's credential (its ID) onto the key, and it happens **before the lock is placed**:
 
 1. Craft a **Key Blank**.
 2. Before placing the lock, put one Key Blank and the lock together in any crafting grid — the 2×2 inventory grid works, and so does a crafting table.
@@ -65,14 +65,15 @@ A Key Blank is uncut — it opens nothing until you pair it with a lock. Pairing
 4. Place the lock. That Key now unlocks and re-locks it.
 5. To make a spare, craft the paired Key together with another Key Blank.
 
-The recipe is shapeless, and only one blank is consumed per key, so shift-crafting a stack of blanks gives you one key each.
+The recipe is shapeless, and only one blank is consumed per key, so shift-crafting a stack of blanks gives you one key each. The lock or key you copy from goes back to the grid unchanged, exactly once. A Create mechanical crafter can pair keys too. Locks made from 1.8.2 on carry 128-bit credentials; older locks and keys keep their IDs and keep working. Details: [keys, key rings and credentials](docs/key-system.md).
 
 > **A blank key cannot copy a lock that is already placed.** That is deliberate, not a limitation: if holding a blank against a placed lock cut a matching key, any visitor could manufacture one and the lock would protect nothing. Right-clicking a placed lock with a blank shows a reminder and changes nothing. If you placed a lock without pairing it first, remove it (sneak + empty hand on an unlocked lock), pair it, then place it again.
 
 Beyond a single key:
 
-- A **Key Ring** holds many keys at once; carrying it opens any lock whose key is inside. With Curios installed it also works from a curio slot, without occupying your hand.
+- A **Key Ring** holds up to nine keys; holding it opens any lock whose key is inside. It accepts only paired keys. With Curios installed it also works from a curio slot when you look straight at the lock, and sneak + right-clicking the air with an empty hand opens the worn ring.
 - A **Master Key** opens any lock, regardless of ID.
+- One click with a key acts on every lock on the target that the key opens, together: if any of them is locked they all unlock, otherwise they all lock. Locks the key does not open keep the block shut.
 - The **Awareness** enchantment binds a lock to whoever placed it. That lock then does not apply to them at all: an ordinary right-click opens the chest or door and leaves the lock untouched, so it stays shut to everyone else and is never left open behind you. Sneak + right-click with an empty hand opens the lock itself; sneak again on the open lock to take it off.
 
 ### Lock Picking Minigame
@@ -140,12 +141,16 @@ Lock picks and lock mechanisms can be found in dungeon, temple, and other struct
 ### Door Compatibility
 A lock on a door protects the whole door: both halves, all three thirds of a tall door, every panel and column of a garage door or portcullis, every block of a big door, and a validated double-door partner. Clicks on any part, redstone, mob AI, scheduled ticks and other mods' double-door features are all checked before the door moves, and a garage door retracting its panels keeps its lock. Placing or relocking closes the door first and only succeeds once it is verified closed. Supported (their NeoForge 1.21.1 releases): vanilla-style doors, Macaw's Doors 1.1.2 and 1.1.5, Dramatic Doors 1.21.1-3.3.x, Quark 4.1 and Double Doors 7.x double doors, ManyIdeas Doors (Core 3.0.x to 3.1.x) and Create 6.0 stationary doors; contraptions never move a locked door. Other versions are reported in the log and new locks on their doors are refused. See [KNOWN_ISSUES.md](KNOWN_ISSUES.md#door-compatibility-181-parity-with-forge-1201) for the verified scenarios and limits.
 
+### Create Item Vaults
+With Create 6.0.x installed (the line released for NeoForge 1.21.1), a lock on any block of an item vault protects the **whole vault** (up to 3×3×9). While it is locked, hoppers, chutes, funnels, arms, packagers and other automation can neither insert nor extract, including any that fetched the vault's inventory earlier; they resume as soon as it is unlocked. A vault carrying a lock cannot be extended, split with a wrench or moved by a contraption until the lock is removed. Mechanical crafters pair keys and return the source lock or key. See [Create compatibility](docs/create-compatibility.md).
+
 ### Protection Features
 - Locked doors cannot be opened by villagers or other door-opening AI — including on a lock's own owner's door, which stays shut to them
 - Locked doors cannot be broken by zombies while `Protect Lockables` is on
 - Locked blocks resist redstone activation; unlocking a door lets it react to its redstone normally again
-- Locked containers block hopper extraction, and locking a container revokes item handlers other mods cached while it was unlocked
-- Locking a chest or barrel closes the screens of anyone who has it open (their cursor item is returned), and stale clicks from those screens are refused
+- Locked containers block hopper extraction, and item handlers other mods fetched while a container was unlocked stop working the moment it is locked
+- Locking a container closes the screens of anyone who has it open (their cursor item is returned), and stale clicks from those screens are refused
+- Lock records spanning several chunks keep their latest state whatever order the chunks load in after a restart
 - Locked blocks resist piston movement
 - Locked blocks resist explosion damage
 - Configurable break protection for locked blocks
@@ -256,7 +261,7 @@ A lock's `pick_wear` **can** be overridden this way, because it is read fresh on
 - **Deaf Mode** -- Enables visual feedback for the lock picking mechanic
 
 ### Server Config (`locks-server.toml`)
-- **Allow Removing Locks** -- Whether players can remove unlocked locks by shift-right-clicking
+- **Allow Removing Locks** -- Whether players can remove unlocked locks by shift-right-clicking. A lock fixed with `/locks ensure ... removable false` is never removable by hand
 - **Protect Lockables** -- Whether locked blocks are protected from being broken
 - **Max Lockable Volume / Lockable Blocks / Lockable Tags** -- What can be locked and how large a single lock may be
 - **Display** (Hide Lock ID / Hide HUD Enchantments / Hide HUD Tooltip) -- Tooltip and HUD visibility toggles
@@ -264,6 +269,7 @@ A lock's `pick_wear` **can** be overridden this way, because it is read fresh on
 - **Enchantment acquisition** (`[Enchantments.Acquisition]`) -- Per-source `Enabled` and `Appearance Multiplier`, per-enchantment `Acquisition Weight Multipliers`, and the wandering-trader `Lock Enchant Chance`. These change how often enchantments appear, never their effects
 - **Commands** (`[Commands]`) -- Budgets for `/locks area`: `Max Region Volume`, `Max Region Chunks`, `Max Affected Records`
 - **Doors** (`[Compatibility.Doors]`) -- `Enable Door Compatibility`, per-mod switches for new door locks, and the door limits `Max Door Members` (1024), `Max Door Operation Blocks` (2048) and `Max Door Span` (64). Existing door locks stay enforced whatever these say
+- **Create** (`[Compatibility.Create]`) -- `Enable Create Vaults`, `Max Vault Lock Volume` (81) and `Enable Mechanical Crafter Key Pairing`. Existing vault locks stay enforced whatever these say
 - **Shocking** subsection -- Tune Shocking damage and theft punishments (see below)
 - **Netherite Lockpick Unbreakable** -- When enabled, netherite lock picks never break during lock picking (default: false)
 - **Allow Itemless Lock Picking** -- When enabled, an empty main hand can play the lock picking minigame without a lock pick (default: false). Itemless attempts consume nothing, ignore Complexity, and reset progress on a wrong pin. Lock pick items, recipes, loot, trades and enchantments are untouched either way
@@ -350,7 +356,7 @@ For a release including Carry On support, place exactly one `carryon-neoforge-1.
 
 - Java 21 and ModDevGradle build the NeoForge artifact.
 - Item data uses typed data components; chunk lock data uses attachments; the loaded index remains a per-level service with SavedData for the ID counter and combination migration salt.
-- Seven directional payloads synchronize public state. NeoForge protocol **5** added menu identity, sequence numbers and authoritative picking progress; protocol **6** (1.8.1) adds door bindings to lock records and the geometry update that follows retracting panels. Combinations never travel to clients or derive from public IDs.
+- Eight directional payloads synchronize public state. NeoForge protocol **5** added menu identity, sequence numbers and authoritative picking progress; protocol **6** (1.8.1) adds door bindings to lock records and the geometry update that follows retracting panels; protocol **7** (1.8.2) adds typed credentials (integer or 128-bit), each record's removal policy, slot-bound key ring screens and the request to open a worn key ring. Combinations never travel to clients or derive from public IDs.
 - Twelve data-driven enchantments preserve their levels, costs, incompatibilities and server configuration toggles.
 - Nineteen common mixins (two of them accessors) cover protection, the block-state door guard, structures and enchantment/trade integration; twelve optional door-mod hooks in `locks_doors.mixins.json` are applied only for their verified mod versions; three optional Carry On mixins ship when its jar is vendored.
 - Global loot modifiers replace Forge's loot injection event. Data pack directories use `recipe`, `loot_table`, and `tags/item` or `tags/block`; shared material tags use `c:`.

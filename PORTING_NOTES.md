@@ -27,7 +27,7 @@ All 12 enchantments are JSON under `data/locks/enchantment`. The three exclusive
 - A `Lock` is generated, restored or a client view. Generated combinations never use the public key credential as their seed. Stored permutations are validated and copied. `ComboVersion` makes migration idempotent.
 - Import legacy chunk `ForgeCaps`, nested key-ring items and structure stacks with the item-stack data fixer. The outer chunk may already carry today's DataVersion even though its opaque embedded items still have `Count`/`tag`; detect that old shape before conversion.
 - ProtoChunk promotion copies attachments. ImposterProtoChunk delegates attachments to its wrapped chunk, but an already-loaded neighbour must also be registered and synchronized immediately because its load event will not run again.
-- Observers intentionally preserve the Forge dirty/sync path. Removal still loads every occupied server chunk to clear persisted copies; ordinary protection queries stay non-blocking.
+- Observers intentionally preserve the Forge dirty/sync path. Since 1.8.2 removal loads no chunk: a record spanning several chunks is also held by the dimension's `LockRecordStore` (`data/locks_records.dat`) with a growing revision, and a deletion leaves a tombstone until every chunk it touched was saved without it, so a stale chunk copy loses whatever order chunks load in. Ordinary protection queries stay non-blocking.
 
 ## Networking and menus
 
@@ -35,7 +35,7 @@ Six `CustomPacketPayload` records are explicitly registered serverbound or clien
 
 Only public lock state crosses the wire. Picking requests carry container ID, sequence and pin; results include the same identity, authoritative progress and terminal state. The server validates hand, reach, mode, dimension and canonical target, replays duplicates without wear, and commits unlock on the final pin. The client rejects stale replies before updating its menu or screen and retries the same pending request after timeout.
 
-Menus use `IMenuTypeExtension`, `IContainerFactory` and `ServerPlayer.openMenu` with registry-aware buffers. Key-ring shift-click handling commits copied item stacks back into the component; merely calling `Slot.setChanged()` would lose or duplicate partial transfers.
+Menus use `IMenuTypeExtension`, `IContainerFactory` and `ServerPlayer.openMenu` with registry-aware buffers. Key-ring shift-clicks go through the ring's own item handler, which writes the component; mutating a copied stack and calling `Slot.setChanged()` would lose or duplicate partial transfers. Since 1.8.2 the ring menu is bound to the exact slot it was opened from.
 
 ## Protection, events and rendering
 

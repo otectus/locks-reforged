@@ -67,11 +67,13 @@ A Key Blank is uncut — it opens nothing until you pair it with a lock, and **y
 4. Place the lock. That Key now unlocks and re-locks it.
 5. Craft the paired Key with another Key Blank to make a spare.
 
-The recipe is shapeless, and one blank makes one key.
+The recipe is shapeless, and one blank makes one key. The lock or key you copy from comes back unchanged, exactly once. A Create mechanical crafter can pair keys too.
 
 **A blank key cannot copy a lock that is already placed** — otherwise any visitor could cut themselves a matching key and your lock would protect nothing. Right-clicking a placed lock with a blank just reminds you of the workflow. If you placed a lock before pairing it, sneak with an empty hand to take the unlocked lock back, pair it, and place it again.
 
-Carry a **Key Ring** to hold many keys at once — it opens any lock whose key is inside, and with Curios installed it works straight from a curio slot. A **Master Key** opens everything.
+Carry a **Key Ring** to hold up to nine keys — it opens any lock whose key is inside and accepts only paired keys. With Curios installed you can wear it: look at a lock to use it, and sneak + right-click the air with an empty hand to open it. A **Master Key** opens everything.
+
+One click with a key acts on every lock on that chest, door or vault that the key opens, all together: if any is locked they all unlock, otherwise they all lock. A lock your key does not open keeps the block shut. New locks get 128-bit credentials; your existing locks and keys keep working.
 
 ### Enchantments
 
@@ -116,7 +118,7 @@ Locked blocks are also protected from:
 Locking a chest or barrel closes the screens of anyone who has it open (their cursor item is returned), so a lock always takes effect immediately.
 
 ### Arena Resets & Admin Commands
-Operators, the console, command blocks and datapack functions can manage locks by coordinates with **`/locks`**: relock a lock (keeping its combination or rolling a new one, keys keep working either way), unlock it, query or inspect it, relock everything inside an arena box, and recreate a removed lock with `ensure`. Commands work on loaded chunks only, check everything before changing anything, and return numbers for `execute store` — so an adventure map or dungeon can relock its loot after its own reset with no player present. A reset also ends lock-picking attempts in progress and closes open chest and barrel screens. An example datapack is included in the source repository. Read-only **`/locks generation inspect`**, **`stats`** and **`explain-loot`** show what automatic lock generation decided at a block, how often, and how a loot table was valued.
+Operators, the console, command blocks and datapack functions can manage locks by coordinates with **`/locks`**: relock a lock (keeping its combination or rolling a new one, keys keep working either way), unlock it, count or inspect the locks at a target or in an area, relock everything touching an arena box, and make sure a lock of a given type is there with `ensure` — optionally **fixed in place**, so players can pick it but never take it home. Commands work on loaded chunks only, check everything before changing anything, and return counts for `execute store` — so an adventure map or dungeon can relock its loot after its own reset with no player present. A reset also ends lock-picking attempts in progress, closes open container screens and stops automation that held the container's inventory. An example datapack is included in the source repository. Read-only **`/locks generation inspect`**, **`stats`** and **`explain-loot`** show what automatic lock generation decided at a block, how often, and how a loot table was valued.
 
 ### Loot-Scaled Lock Generation
 Lock tier is determined by the **value of a chest's or barrel's loot table contents**. Village chests get wood or copper locks, while end city chests get gold or diamond locks.
@@ -152,6 +154,7 @@ When your pack already has a steel economy, Locks **detects it and steps aside**
 - **Door mods** *(optional, NeoForge 1.21.1 releases)* — **Macaw's Doors** 1.1.2 and 1.1.5 (garage doors, portcullises, Japanese, stable and plain doors), **Dramatic Doors** 1.21.1-3.3.x, **Quark** 4.1 and **Double Doors** 7.x double-door opening, **ManyIdeas Doors** (Core 3.0.x–3.1.x, big doors included) and **Create** 6.0 stationary sliding doors. Contraptions never move a locked door. Untested versions are reported in the server log and new locks on their doors are refused.
 - **Apotheosis and other structure mods** *(optional)* — their loot chests are valued from their real loot tables, Placebo stack entries included, and locked like any other structure chest; loot still rolls only when a chest is opened. Tested with Apotheosis on Forge 1.20.1; not yet run with its 1.21.1 releases.
 - **Lootr** *(optional)* — locking containers that are already Lootr containers when generation finds them is opt-in (`Include Lootr Containers`); they are independent single locks, and ordinary double chests in the same pack keep one joined lock.
+- **Create** *(optional, 6.0.x)* — a lock on any block of an **item vault** protects the whole vault: no hopper, chute, funnel, arm or packager can move items in or out while it is locked, and they resume the moment it is unlocked. A vault carrying a lock cannot be extended, split with a wrench or carried off by a contraption until the lock is removed. Mechanical crafters pair keys and give the source back.
 - **C2ME and other async-chunk mods** — chunk lockable data is parsed off-thread safely and handed to the world on the main thread, so async chunk loading does not deadlock or drop locks.
 
 ---
@@ -302,7 +305,7 @@ All settings are customizable via config files in `config/`. A copy of `locks-se
 
 ## Version and Upgrades
 
-**Locks Reforged 1.8.1**, aligned with the Forge 1.20.1 release: locks that protect whole doors, with compatibility for the door mods listed above. It includes 1.8.0's `/locks` administration commands, enchantment controls, generated barrel and door locks, and locks for modded structures' loot containers. It also includes the 1.7.5 changes: secret combinations, safe picking-session sequencing, independent structure locks and retained failed Carry On transfers. Existing keys and ownership are preserved; combinations derived from public IDs by 1.7.4 and older reroll once. Back up worlds before upgrading Minecraft. See the project README and validation notes for the legacy-world QA checklist.
+**Locks Reforged 1.8.2**, aligned with the Forge 1.20.1 release: whole-vault locks for Create item vaults, arena-ready `/locks` command results (fixed locks, whole-target selection, area queries), and a key-system overhaul (128-bit credentials, validated key rings, one decision per key click). It includes 1.8.1's locks that protect whole doors, with compatibility for the door mods listed above, and 1.8.0's `/locks` administration commands, enchantment controls, generated barrel and door locks, and locks for modded structures' loot containers. It also includes the 1.7.5 changes: secret combinations, safe picking-session sequencing, independent structure locks and retained failed Carry On transfers. Existing keys and ownership are preserved; combinations derived from public IDs by 1.7.4 and older reroll once. Back up worlds before upgrading Minecraft. See the project README and validation notes for the legacy-world QA checklist.
 
 ## Requirements
 
@@ -310,9 +313,9 @@ All settings are customizable via config files in `config/`. A copy of `locks-se
 - NeoForge **21.1.248** or later in the 21.1 series
 - Java **21**
 
-Optional: **Curios for NeoForge** (9.x; built against 9.5.1), **Carry On for NeoForge 1.21.1** (built against 2.2.6.13), and the door mods listed under Mod Compatibility. None is required.
+Optional: **Curios for NeoForge** (9.x; built against 9.5.1), **Carry On for NeoForge 1.21.1** (built against 2.2.6.13), **Create** (6.0.x; checked against 6.0.10), and the door mods listed under Mod Compatibility. None is required.
 
-**Multiplayer note:** client and server need the same Locks Reforged network protocol (currently `6` on NeoForge, since 1.8.1). It is checked at the handshake, and a mismatched connection is refused cleanly rather than misbehaving later. Running the same release on both sides is recommended.
+**Multiplayer note:** client and server need the same Locks Reforged network protocol (currently `7` on NeoForge, since 1.8.2). It is checked at the handshake, and a mismatched connection is refused cleanly rather than misbehaving later. Running the same release on both sides is recommended.
 
 ---
 

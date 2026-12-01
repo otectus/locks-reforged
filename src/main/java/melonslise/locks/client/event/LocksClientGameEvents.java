@@ -76,6 +76,23 @@ public final class LocksClientGameEvents
 
 	private LocksClientGameEvents() {}
 
+	/**
+	 * Sneak + right-click on air with an empty main hand opens the key ring worn in a Curios slot. NeoForge reports that
+	 * gesture only on the client (RightClickEmpty), so the client asks the server, which re-checks every condition and
+	 * picks the ring itself. Never fires for clicks on blocks or entities, so lock removal, chest opening and itemless
+	 * picking keep their own gestures.
+	 */
+	@SubscribeEvent
+	public static void onRightClickEmpty(net.neoforged.neoforge.event.entity.player.PlayerInteractEvent.RightClickEmpty e)
+	{
+		Player player = e.getEntity();
+		if(e.getHand() != InteractionHand.MAIN_HAND || !player.isShiftKeyDown() || !player.getMainHandItem().isEmpty())
+			return;
+		if(!melonslise.locks.common.compat.CuriosHelper.isLoaded() || melonslise.locks.common.compat.CuriosHelper.equippedRings(player).isEmpty())
+			return;
+		net.neoforged.neoforge.network.PacketDistributor.sendToServer(melonslise.locks.common.network.toserver.OpenEquippedRingPayload.INSTANCE);
+	}
+
 	@SubscribeEvent
 	public static void onClientTick(ClientTickEvent.Post e)
 	{

@@ -4,6 +4,7 @@
 	[
 		{"id": "#c:chests", "required": false},
 		{"id": "#c:barrels", "required": false},
+		{"id": "create:item_vault", "required": false},
 		{"id": "#mcwdoors:garage_doors", "required": false},
 		{"id": "#mcwdoors:portcullis", "required": false},
 		{"id": "#manyideas_doors:doors_acacia", "required": false},

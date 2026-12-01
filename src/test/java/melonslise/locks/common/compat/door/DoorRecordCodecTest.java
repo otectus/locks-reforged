@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 
 import io.netty.buffer.Unpooled;
+import melonslise.locks.common.key.Credential;
 import melonslise.locks.common.init.LocksItems;
 import melonslise.locks.common.item.LocksItemData;
 import melonslise.locks.common.network.toclient.UpdateLockableGeometryPayload;
@@ -52,7 +53,7 @@ public class DoorRecordCodecTest
 	{
 		ItemStack stack = new ItemStack(LocksItems.STEEL_LOCK.get());
 		LocksItemData.setLockId(stack, id);
-		return new Lockable(new Cuboid6i(0, 0, 0, 1, 1, 1), binding, Lock.generate(id, 6, true, new java.util.Random(5)), Transform.NORTH_MID, stack, id, LockOrigin.PLAYER);
+		return new Lockable(new Cuboid6i(0, 0, 0, 1, 1, 1), binding, Lock.generate(new Credential.Legacy(id), 6, true, new java.util.Random(5)), Transform.NORTH_MID, stack, id, LockOrigin.PLAYER);
 	}
 
 	private static <T> T roundTrip(StreamCodec<RegistryFriendlyByteBuf, T> codec, T value)
@@ -85,7 +86,7 @@ public class DoorRecordCodecTest
 		assertTrue(binding.sameGeometry(back.binding));
 		assertEquals(binding.revision, back.binding.revision);
 		assertEquals("mcwdoors:garage_white", back.binding.extra().getString("Block"));
-		assertEquals(lkb.lock.id, back.lock.id);
+		assertEquals(lkb.lock.credential, back.lock.credential);
 	}
 
 	@Test
@@ -140,7 +141,7 @@ public class DoorRecordCodecTest
 	void templateEntriesKeepTheirBindingAndDropAnUnreadableOne()
 	{
 		DoorBinding relative = DoorTemplates.offset(garage(), -10, -70, 4);
-		LockableInfo info = new LockableInfo(relative.bounds(), Lock.generate(49, 5, true, new java.util.Random(9)), Transform.NORTH_MID, new ItemStack(LocksItems.IRON_LOCK.get()), 49, relative);
+		LockableInfo info = new LockableInfo(relative.bounds(), Lock.generate(new Credential.Legacy(49), 5, true, new java.util.Random(9)), Transform.NORTH_MID, new ItemStack(LocksItems.IRON_LOCK.get()), 49, relative);
 		CompoundTag nbt = LockableInfo.toNbt(REGISTRIES, info);
 		LockableInfo back = LockableInfo.fromNbt(REGISTRIES, nbt);
 		assertTrue(relative.sameGeometry(back.binding));

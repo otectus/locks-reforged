@@ -5,6 +5,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import melonslise.locks.common.service.ContainerViewGuard;
 import melonslise.locks.common.util.LocksUtil;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.Container;
@@ -34,6 +35,16 @@ public class HopperBlockEntityMixin
 	private static void getContainerAt(Level world, BlockPos pos, BlockState state, double x, double y, double z, CallbackInfoReturnable<Container> cir)
 	{
 		if(LocksUtil.locked(world, pos))
+			cir.setReturnValue(null);
+	}
+
+	// A joined double chest is one inventory: a hopper at its open half must not reach the items of a locked other half.
+	// (The capability path is covered by the guarded handler LockedContainerCapability hands out for the same chest.)
+	@Inject(at = @At("RETURN"), method = "getContainerAt(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;DDD)Lnet/minecraft/world/Container;", cancellable = true)
+	private static void locks$checkJoinedHalves(Level world, BlockPos pos, BlockState state, double x, double y, double z, CallbackInfoReturnable<Container> cir)
+	{
+		Container container = cir.getReturnValue();
+		if(container != null && !world.isClientSide && ContainerViewGuard.isLockedForAutomation(container, world))
 			cir.setReturnValue(null);
 	}
 }

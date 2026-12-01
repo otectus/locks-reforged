@@ -10,6 +10,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import melonslise.locks.common.compat.CarryOnCompat;
+import melonslise.locks.common.compat.create.CreateVaultLocks;
 import melonslise.locks.common.util.Lockable;
 import melonslise.locks.common.util.LocksUtil;
 import net.minecraft.core.BlockPos;
@@ -38,9 +39,23 @@ public class PickupHandlerMixin
 		if (lockables.isEmpty())
 			return;
 
+		// A Create vault is one shared inventory: carrying one block of a vault that carries any lock would detach part of
+		// the protected inventory, so it is refused, locked or not. Remove the lock first.
+		if (CreateVaultLocks.isVault(level.getBlockState(pos)))
+		{
+			cir.setReturnValue(false);
+			return;
+		}
+
 		boolean anyLocked = false;
 		for (Lockable lkb : lockables)
 		{
+			// A fixed lock (an arena fixture made with '/locks ensure ... removable false') never leaves with its block.
+			if (!lkb.removable)
+			{
+				cir.setReturnValue(false);
+				return;
+			}
 			// A bound door (a garage door, a big door) is never carried, not even when only one of its controls is
 			// visible: its lock belongs to the whole door, and a single block cannot take that binding along.
 			if (lkb.binding != null)

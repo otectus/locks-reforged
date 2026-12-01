@@ -22,7 +22,8 @@ import net.minecraft.world.inventory.ChestMenu;
  *
  * <p>Narrow on purpose: only {@link ChestMenu} views whose container is a block entity or a joined double chest,
  * matched by the inventory's actual position, never by distance. The Awareness owner is exempt exactly as at the
- * block. Other menu types are untouched; the explicit close in a reset covers the same chest and barrel views.
+ * block. Hopper, dispenser/dropper and shulker box menus get the same check from their own mixins; other menu types are
+ * untouched. The explicit close in a reset covers the same views.
  */
 @Mixin(ChestMenu.class)
 public abstract class ChestMenuMixin

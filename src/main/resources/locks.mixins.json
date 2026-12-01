@@ -21,7 +21,11 @@
     "EnchantRandomlyFunctionMixin",
     "AnvilMenuMixin",
     "ChestMenuMixin",
-    "CompoundContainerAccessor"
+    "CompoundContainerAccessor",
+    "CraftingMenuMixin",
+    "DispenserMenuMixin",
+    "HopperMenuMixin",
+    "ShulkerBoxMenuMixin"
   ],
   "client": [],
   "injectors": {

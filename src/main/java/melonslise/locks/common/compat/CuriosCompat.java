@@ -1,53 +1,62 @@
 package melonslise.locks.common.compat;
 
-import melonslise.locks.common.init.LocksItems;
-import melonslise.locks.common.item.LocksItemData;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+
+import melonslise.locks.common.key.KeyCredentials;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import net.neoforged.neoforge.capabilities.Capabilities;
-import net.neoforged.neoforge.items.IItemHandler;
 import top.theillusivec4.curios.api.CuriosApi;
+import top.theillusivec4.curios.api.type.inventory.ICurioStacksHandler;
 
 /**
- * The only class in the mod that touches the Curios API, so it is loaded lazily and only after
- * {@link CuriosHelper} has confirmed Curios is installed. On 1.21.1
- * {@code CuriosApi.getCuriosInventory} returns a plain {@link java.util.Optional} instead of a
- * LazyOptional, and the ring's own inventory comes from the nullable item capability.
+ * Direct Curios API access. Only ever reached through {@link CuriosHelper}, after it has confirmed Curios is installed,
+ * so no Curios class loads in a pack without it. Every method here only reads. On 1.21.1
+ * {@code CuriosApi.getCuriosInventory} returns a plain {@link java.util.Optional} instead of a LazyOptional.
  */
 public final class CuriosCompat
 {
 	private CuriosCompat() {}
 
-	public static ItemStack findMatchingKeyRing(Player player, int lockId)
+	/** A key ring in a Curios slot, with the slot it occupies. */
+	public record EquippedRing(String slot, int index, ItemStack stack) {}
+
+	/**
+	 * Every key ring the player wears, ordered by slot identifier and then index, so "the" equipped ring is always the
+	 * same one whatever order Curios happens to store its slots in.
+	 */
+	public static List<EquippedRing> equippedRings(Player player)
 	{
-		return CuriosApi.getCuriosInventory(player).map(inv ->
+		List<EquippedRing> out = new ArrayList<>();
+		CuriosApi.getCuriosInventory(player).ifPresent(inv ->
 		{
-			var found = inv.findCurios(LocksItems.KEY_RING.get());
-			for (var result : found)
+			for(Map.Entry<String, ICurioStacksHandler> entry : inv.getCurios().entrySet())
 			{
-				ItemStack ring = result.stack();
-				IItemHandler handler = ring.getCapability(Capabilities.ItemHandler.ITEM);
-				if (handler == null)
-					continue;
-				for (int i = 0; i < handler.getSlots(); i++)
+				var stacks = entry.getValue().getStacks();
+				for(int i = 0; i < stacks.getSlots(); ++i)
 				{
-					ItemStack key = handler.getStackInSlot(i);
-					if (!key.isEmpty() && LocksItemData.getOrSetLockId(key) == lockId)
-						return ring;
+					ItemStack stack = stacks.getStackInSlot(i);
+					if(KeyCredentials.classify(stack) == KeyCredentials.Kind.KEY_RING)
+						out.add(new EquippedRing(entry.getKey(), i, stack));
 				}
 			}
-			return ItemStack.EMPTY;
-		}).orElse(ItemStack.EMPTY);
+		});
+		out.sort(Comparator.comparing(EquippedRing::slot).thenComparingInt(EquippedRing::index));
+		return out;
 	}
 
-	public static ItemStack findAnyKeyRing(Player player)
+	/** The live stack in one Curios slot, or EMPTY when that slot does not exist. */
+	public static ItemStack stackInSlot(Player player, String slot, int index)
 	{
-		return CuriosApi.getCuriosInventory(player).map(inv ->
-		{
-			var found = inv.findCurios(LocksItems.KEY_RING.get());
-			if (!found.isEmpty())
-				return found.get(0).stack();
-			return ItemStack.EMPTY;
-		}).orElse(ItemStack.EMPTY);
+		return CuriosApi.getCuriosInventory(player)
+			.flatMap(inv -> inv.getStacksHandler(slot))
+			.map(handler ->
+			{
+				var stacks = handler.getStacks();
+				return index >= 0 && index < stacks.getSlots() ? stacks.getStackInSlot(index) : ItemStack.EMPTY;
+			})
+			.orElse(ItemStack.EMPTY);
 	}
 }

@@ -1,6 +1,6 @@
 {
 	"pack": {
 		"pack_format": 48,
-		"description": "Locks Reforged arena reset example (Minecraft 1.21.1)"
+		"description": "Locks Reforged arena reset example (NeoForge 1.21.1, Locks Reforged 1.8.2+)"
 	}
 }

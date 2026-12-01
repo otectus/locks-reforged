@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 
 import io.netty.buffer.Unpooled;
+import melonslise.locks.common.key.Credential;
 import melonslise.locks.common.init.LocksItems;
 import melonslise.locks.common.item.LocksItemData;
 import melonslise.locks.common.util.Cuboid6i;
@@ -35,7 +36,7 @@ public class LockPickingModeDecodeTest
 	{
 		ItemStack stack = new ItemStack(LocksItems.IRON_LOCK.get());
 		LocksItemData.setLockId(stack, 1001);
-		return new Lockable(new Cuboid6i(1, -60, 2, 2, -59, 4), Lock.generate(1001, 5, true, new java.util.Random(123)), Transform.NORTH_MID, stack, 1001);
+		return new Lockable(new Cuboid6i(1, -60, 2, 2, -59, 4), Lock.generate(new Credential.Legacy(1001), 5, true, new java.util.Random(123)), Transform.NORTH_MID, stack, 1001);
 	}
 
 	/** The bytes LockPickingContainer.Writer produces, with the mode byte overridable to a hostile value. */

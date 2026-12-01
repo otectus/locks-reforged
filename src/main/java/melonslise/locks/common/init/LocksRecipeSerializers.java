@@ -2,6 +2,7 @@ package melonslise.locks.common.init;
 
 import melonslise.locks.Locks;
 import melonslise.locks.common.recipe.KeyRecipe;
+import melonslise.locks.common.recipe.LockUpgradeRecipe;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraft.world.item.crafting.SimpleCraftingRecipeSerializer;
@@ -15,6 +16,9 @@ public final class LocksRecipeSerializers
 
 	public static final DeferredHolder<RecipeSerializer<?>, RecipeSerializer<KeyRecipe>> KEY =
 		RECIPE_SERIALIZERS.register("crafting_key", () -> new SimpleCraftingRecipeSerializer<>(KeyRecipe::new));
+	// Tier upgrades that keep the lock's credential and re-derive its pin count (netherite_lock.json).
+	public static final DeferredHolder<RecipeSerializer<?>, RecipeSerializer<LockUpgradeRecipe>> LOCK_UPGRADE =
+		RECIPE_SERIALIZERS.register("lock_smithing_transform", LockUpgradeRecipe.Serializer::new);
 
 	private LocksRecipeSerializers() {}
 

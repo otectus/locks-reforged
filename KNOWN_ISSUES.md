@@ -1,6 +1,110 @@
-# Locks Reforged 1.8.1 — validation status
+# Locks Reforged 1.8.2 — validation status
 
-This file describes the NeoForge 1.21.1 release. The first section covers the 1.8.1 door-compatibility parity port, the second the 1.8.0 parity port; the sections after them are the 1.7.5 parity audit aligned to Forge 1.20.1 commit `51b7a7d`, which still apply. It supersedes the initial port's stale 1.8.0/1.7.4 status and the historical checklists.
+This file describes the NeoForge 1.21.1 release. The first section covers the 1.8.2 parity port (Create vaults, datapack commands, key system), the second the 1.8.1 door-compatibility parity port, the third the 1.8.0 parity port; the sections after them are the 1.7.5 parity audit aligned to Forge 1.20.1 commit `51b7a7d`, which still apply. It supersedes the initial port's stale 1.8.0/1.7.4 status and the historical checklists.
+
+## Create Vaults, Datapack Commands and Key System: 1.8.2 parity with Forge 1.20.1
+
+Everything in Locks Reforged 1.8.2 for Forge 1.20.1 is ported: 128-bit credentials and the one credential policy
+(`common/key/`), the validated ring inventory with its quarantine (`common/storage/KeyRingInventory`, `RingLayout` for the
+1.20.1 migration), the slot-bound ring screen and the Curios open request, deterministic key use, the record authority
+(`common/storage/LockRecordStore` + `RecordAuthority`), operation-time item-handler guards
+(`common/service/GuardedItemHandler`), the 1.8.2 command semantics (`common/command/LocksCommands` with
+`common/service/LockMutationService`), the netherite upgrade recipe, and the Create adapter in `common/compat/create/` with
+its hooks in `mixin/compat/create/` (`locks_create.mixins.json`, gated by `CreateCompatMixinPlugin` and listed in
+`neoforge.mods.toml`). References: `docs/commands.md`, `docs/create-compatibility.md`, `docs/key-system.md`.
+
+**NeoForge differences:** credentials are the `locks:credential` (UUID) and `locks:lock_id` (integer) components, and a
+ring's set-aside entries the `locks:key_ring_quarantine` component; 1.20.1 and Forge 1.8.2 stacks migrate from
+`custom_data`. The vanilla-container guard is the `LockedContainerCapability` provider handing out guarded handlers for
+container block entities, not getCapability mixins. Tombstones are confirmed from the saved `locks:lockable_storage`
+attachment. The crafting-grid hook is 1.21's `CraftingMenu#slotChangedCraftingGrid`; the mechanical crafter is recognised by
+Create's `MechanicalCraftingInput`; a vault guard retires when Create replaces its `ICapabilityProvider` holder; dismantling
+wrenches are `c:tools/wrench`. Only Create's 6.0 line exists for NeoForge 1.21.1. The protocol is `7`.
+
+| Component | Verified against | Support |
+|---|---|---|
+| Create | 6.0.10 (Modrinth `UjX6dr61`, sha256 `ef87fe57...e37a`) | Item vaults, mechanical-crafter key pairing, contraption refusal. Accepted: 6.0.x; anything else reported, no vault locks. |
+
+**Verified (runtime):**
+- Dev dedicated server (`runServer -PdoorProfile=create`, NeoForge 21.1.248, scratch flat world, RCON + `/locksdev` fake
+  players), 2026-11-01:
+  - All five Create hooks applied; `inspect create` reports vault locks and crafter pairing supported.
+  - `ensure` on a single chest (fixed) and a double chest; repeated `ensure` keeps the record (`0 needed relocking`);
+    `ensure` with another tier refused as a conflict; `query` default/`present`/`unlocked` counts; `unlock` and repeated
+    `relock` return 1 with `1`/`0 changed`; `relock` with no lock fails (`store success` 0); `query` with no lock returns 0
+    (`store success` 1); `area preview`/`unlock`/`relock`/`query` count two records including one reaching outside the
+    region; `info` on either half of a double chest.
+  - A chest handler fetched while unlocked (`/locksdev handler grab`, a `GuardedItemHandler`) inserted 5, then inserted and
+    extracted 0 once locked, 5 again after a ring unlock and 0 after the ring relocked; a hopper above a locked double chest
+    kept its items, emptied once unlocked and stopped again when relocked; a hopper under it pulled nothing while locked and
+    7 items once unlocked.
+  - A held key ring unlocked and relocked a double chest; the ring refused a blank, a key ring, the Master Key, a diamond
+    and an unpaired key through its item handler; a key opened and relocked a double chest from the other half; sneak +
+    empty hand did not remove a fixed lock and removed a removable one with exactly one dropped item, which carried its
+    `locks:credential` and `locks:lock_length` components.
+  - A 2x2x4 vault along X locked whole from a member (`ensure ... removable false`); `query` and `info` from any member;
+    a hopper above and a hopper below refused while locked, resumed on unlock and refused again after relocking; a 2x2x1
+    layer placed against the locked vault formed its own vault while the same layer merged with an unlocked 2x2x2 vault
+    (2x2x3); wrench and sneak-wrench on the locked vault left it intact, sneak-wrench dismantled an unlocked member;
+    windmill-bearing assembly refused with Locks' message (`LastException`) under the locked vault and under a locked chest,
+    while a vault without a lock got as far as Create's own "not enough sails".
+  - Restart test: a chunk copy forced to an older revision and the opposite state (`/locksdev stale`) was saved; after a
+    restart the record stayed locked at its newer revision with the disagreement logged, and the vault's lock, protection
+    and membership were unchanged.
+  - Removing a two-chunk lock created a tombstone waiting for two chunk saves, cleared as soon as both were saved. (The
+    second chunk stayed loaded as a border chunk of the forced one, so "removed while a chunk was unloaded" is covered by
+    `RecordAuthorityTest`, not by this run.)
+  - Example datapack: `/function arena:start` relocked an open chest before refilling it; another cycle replaced the
+    rewards without accumulating and left one boss; one pending schedule; `/reload` spawned nothing; `schedule function`
+    relocked; a repeating command block ran `locks query`; with the chest gone the cycle stopped with `#failed 1`; after
+    the chest was re-placed the cycle created a new fixed lock.
+- Production jar (`locks_reforged-neoforge-1.21.1-1.8.2.jar`) on a NeoForge 21.1.248 dedicated server (installer
+  build), RCON only, with Create 6.0.10, Curios 9.5.1 and Carry On 2.2.6.13: all five Create hooks applied; `inspect
+  create`; a 3x3x6 vault along Z locked whole (fixed) from a non-controller block; hopper and chute insertion refused while
+  locked, resumed immediately on unlock, refused again after relocking (the chute holding its cached handler); a 3x3x1
+  layer against the locked vault formed a separate vault; lock, protection and membership unchanged after a restart.
+  Without Create: clean startup, `inspect create` reports it absent, and `ensure`, `query`, `unlock`, `relock` and `info`
+  work on a double chest.
+
+### 1.8.2 Manual QA Script (NOT YET RUN — needs player clients or setups not built here)
+
+Crafting and keys (dedicated server, two players):
+- [ ] Every built-in tier: craft blank → pair → place → unlock → relock → remove → place again; the original key works.
+- [ ] 2x2 and 3x3 grids; a fresh creative or `/give` lock put straight into the grid pairs and the key matches it.
+- [ ] Copy from a key; shift-craft a stack of blanks; cancel the preview; full inventory; renamed and enchanted sources.
+- [ ] A stackable third-party source tagged `locks:keys`: counts conserved, one blank per key.
+- [ ] Damaged-credential and unrelated items in the grid: no result, nothing changed.
+- [ ] Mechanical crafters on Create 6.0.10: the source returns once, the key matches; `allowRegularCraftingInCrafter =
+      false` respected; stalled output, chunk reload and breaking the crafter mid-craft.
+- [ ] Diamond lock paired before placing, and one placed and removed: upgrade both to netherite in a smithing table;
+      compare pin count, credential, name, enchantments and Awareness owner.
+- [ ] Held ring, Curios ring, key, wrong key, Master Key and Awareness on the same chest.
+- [ ] Ring screen: every click type, number-key and off-hand swaps on the ring, dropping it, two worn rings, death and
+      disconnect, full inventory, recovery of quarantined entries.
+- [ ] Sneak + right-click the air opens the worn ring; ordinary block clicks are unaffected.
+
+Vaults:
+- [ ] 1x1x1, 1x1x3, 2x2x6 and 3x3x9 vaults, both axes, every face, controller and member, negative coordinates, a vault
+      across a chunk border and a restart with the opposite chunk-load order.
+- [ ] Wrench rotation and splitting by a real player; funnels, mechanical arms, packagers, stock links and item hatches.
+- [ ] Pistons, gantries, pulleys, elevators, minecart assemblers and trains refuse a vault with a lock.
+- [ ] Carry On present: no part of a vault with a lock can be picked up.
+
+Arenas:
+- [ ] A player keeps a chest screen open during a reset and cannot take the new rewards; a player one pin from finishing
+      cannot finish after a reset.
+- [ ] Barrels and both halves of a double chest; `execute in` another dimension; relative and local coordinates from a
+      command block.
+- [ ] Oversized regions and non-op callers refused with no change.
+
+**Limitations:**
+- Item-handler guards read the world on the server thread only. An operation from another thread, on a container or a
+  Create vault, uses the server thread's last answer while no lock anywhere has changed since, and is refused otherwise.
+- A container that is not a block entity built on `BaseContainerBlockEntity` (a modded inventory with its own block
+  entity type) is refused while locked, as before, but a handler fetched from it while unlocked is not guarded.
+- Two pre-1.8.2 locks sharing an integer credential stay opened by each other's keys.
+- Moving locks with contraptions, vault addons and inventories exposed through other APIs than NeoForge's item handler are
+  not supported.
 
 ## Door Compatibility: 1.8.1 parity with Forge 1.20.1
 

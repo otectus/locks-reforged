@@ -29,6 +29,10 @@ if (hasCarryOn)
     logger.lifecycle("Carry On jar found (${carryOnJars.files*.name.join(', ')}) — building with Carry On compatibility.")
 else
     logger.lifecycle("Carry On jar not found under libs/ — building without Carry On compatibility.")
+// Every mixin config the shipped jar declares in neoforge.mods.toml. The Create and door adapters need no mod at compile
+// time and always ship; the Carry On one only when its jar was vendored.
+ext.releaseMixinConfigs = ["${mod_id}.mixins.json", "${mod_id}_doors.mixins.json", "${mod_id}_create.mixins.json"].collect { it.toString() } +
+        (hasCarryOn ? ["${mod_id}_carryon.mixins.json".toString()] : [])
 
 // Door compatibility (locks_doors.mixins.json) needs NO door mod to compile: every hook targets the mods' classes by
 // name with Minecraft-typed signatures, and each is selected at startup by DoorCompatMixinPlugin from the installed
@@ -231,3 +235,55 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.release = 21
 }
+
+// Release-time check of the artifact itself: the jar must declare exactly the expected mixin configs in its
+// neoforge.mods.toml (NeoForge reads them there, not from the manifest), contain every one of them, every mixin class and
+// plugin those configs name, the optional Create and door adapters it advertises, and the version from
+// gradle.properties. A local build that silently left an adapter out fails here instead of shipping. 1.21.1 runs on Mojang
+// names, so there is no refmap to check. Runs as part of 'build'.
+tasks.register('verifyReleaseJar') {
+    def jarTask = tasks.named('jar', Jar)
+    dependsOn jarTask
+    def jarFile = jarTask.flatMap { it.archiveFile }
+    def expectedConfigs = project.releaseMixinConfigs
+    def expectedVersion = project.mod_version
+    inputs.file(jarFile)
+    doLast {
+        def zip = new java.util.zip.ZipFile(jarFile.get().asFile)
+        try {
+            def problems = []
+            def entry = { String name -> zip.getEntry(name) }
+            def text = { String name -> zip.getInputStream(zip.getEntry(name)).getText('UTF-8') }
+            if (entry('META-INF/neoforge.mods.toml') == null)
+                throw new GradleException('Release jar check failed: META-INF/neoforge.mods.toml is missing')
+            def modsToml = text('META-INF/neoforge.mods.toml')
+            def listed = (modsToml =~ /(?m)^config\s*=\s*"([^"]+)"/).collect { it[1] }
+            if (listed.toSet() != expectedConfigs.toSet() || listed.size() != expectedConfigs.size())
+                problems << "neoforge.mods.toml mixin configs ${listed} != expected ${expectedConfigs}"
+            def slurper = new groovy.json.JsonSlurper()
+            listed.each { config ->
+                if (entry(config) == null) { problems << "missing mixin config ${config}"; return }
+                def json = slurper.parseText(text(config))
+                def pkg = json.package.replace('.', '/')
+                ((json.mixins ?: []) + (json.client ?: []) + (json.server ?: [])).each { mixin ->
+                    if (entry("${pkg}/${mixin.replace('.', '/')}.class") == null)
+                        problems << "${config}: mixin class ${mixin} missing"
+                }
+                if (json.plugin && entry(json.plugin.replace('.', '/') + '.class') == null)
+                    problems << "${config}: plugin ${json.plugin} missing"
+            }
+            ['melonslise/locks/common/compat/create/CreateVaultLocks.class', 'melonslise/locks/common/compat/create/CreateCompat.class',
+             'melonslise/locks/common/compat/door/DoorCompat.class'].each { cls ->
+                if (entry(cls) == null) problems << "missing adapter class ${cls}"
+            }
+            if (!modsToml.contains("version=\"${expectedVersion}\""))
+                problems << "neoforge.mods.toml does not declare version ${expectedVersion}"
+            if (!problems.isEmpty())
+                throw new GradleException("Release jar check failed:\n - " + problems.join('\n - '))
+            logger.lifecycle("Release jar check passed: ${listed.size()} mixin configs and adapters present, version ${expectedVersion}, in ${jarFile.get().asFile.name}")
+        } finally {
+            zip.close()
+        }
+    }
+}
+tasks.named('build') { dependsOn 'verifyReleaseJar' }

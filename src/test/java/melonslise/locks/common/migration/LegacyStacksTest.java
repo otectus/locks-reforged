@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import com.mojang.datafixers.DataFixer;
 
+import melonslise.locks.common.key.Credential;
 import melonslise.locks.common.item.KeyRingContents;
 import melonslise.locks.common.item.LocksItemData;
 import melonslise.locks.common.util.Lockable;
@@ -154,6 +155,30 @@ public class LegacyStacksTest
 	}
 
 	@Test
+	void unusableLegacyRingEntriesAreSetAsideNotDropped()
+	{
+		// A duplicate slot, a slot past the ring and an entry with no slot were silently lost before 1.8.2. They go to the
+		// ring's quarantine instead, for its owner to get back; an entry whose item no longer exists stays verbatim.
+		ItemStack ring = parse(TagParserHelper.parse("{id:\"locks:key_ring\",Count:1b,tag:{Items:["
+			+ "{Slot:0,id:\"locks:key\",Count:1b,tag:{Id:7}},"
+			+ "{Slot:0,id:\"locks:key\",Count:1b,tag:{Id:8}},"
+			+ "{Slot:12,id:\"locks:key\",Count:1b,tag:{Id:9}},"
+			+ "{id:\"minecraft:stone\",Count:2b},"
+			+ "{Slot:3,id:\"nosuchmod:gone\",Count:1b}]}}"));
+		LocksItemData.migrateKeyRing(ring, PROVIDER);
+
+		KeyRingContents contents = LocksItemData.getKeyRingContents(ring, 9);
+		assertEquals(7, LocksItemData.getLockId(contents.get(0)).getAsInt(), "the first claim on a slot wins");
+		for(int s = 1; s < 9; ++s)
+			assertTrue(contents.get(s).isEmpty(), "slot " + s);
+		KeyRingContents quarantine = ring.get(melonslise.locks.common.init.LocksDataComponents.KEY_RING_QUARANTINE.get());
+		assertEquals(3, quarantine.size(), "the duplicate, the out-of-range key and the slotless stone");
+		assertEquals(1, customData(ring).getList(melonslise.locks.common.storage.KeyRingInventory.KEY_QUARANTINE, Tag.TAG_COMPOUND).size(),
+			"an unknown item is kept verbatim");
+		assertFalse(customData(ring).contains(LocksItemData.KEY_ITEMS));
+	}
+
+	@Test
 	void aKeyRingIsLeftUntouchedWhenThereIsNoProviderToParseTheKeysWith()
 	{
 		// On a client with no registries to hand the ring has to stay convertible later rather than be emptied.
@@ -176,7 +201,7 @@ public class LegacyStacksTest
 
 		Lockable first = read(legacy.getCompound(0));
 		assertEquals(1001, first.id);
-		assertEquals(42, first.lock.id);
+		assertEquals(new Credential.Legacy(42), first.lock.credential);
 		assertTrue(first.lock.isLocked());
 		assertEquals(5, first.lock.getLength());
 		assertEquals(42, LocksItemData.getLockId(first.stack).getAsInt());
@@ -186,7 +211,7 @@ public class LegacyStacksTest
 		// The second is the cross-chunk case: a bounding box that spans the x=15/16 chunk border.
 		Lockable second = read(legacy.getCompound(1));
 		assertEquals(1002, second.id);
-		assertEquals(99, second.lock.id);
+		assertEquals(new Credential.Legacy(99), second.lock.credential);
 		assertFalse(second.lock.isLocked());
 		assertEquals(2, second.bb.containedChunksTo((x, z) -> x, false).size(), "a border-spanning lockable must occupy two chunks");
 	}
@@ -231,5 +256,20 @@ public class LegacyStacksTest
 		Lockable lkb = Lockable.fromNbt(PROVIDER, out);
 		LocksItemData.migrateLegacy(lkb.stack);
 		return lkb;
+	}
+
+	private static final class TagParserHelper
+	{
+		static CompoundTag parse(String snbt)
+		{
+			try
+			{
+				return TagParser.parseTag(snbt);
+			}
+			catch(com.mojang.brigadier.exceptions.CommandSyntaxException e)
+			{
+				throw new AssertionError(e);
+			}
+		}
 	}
 }

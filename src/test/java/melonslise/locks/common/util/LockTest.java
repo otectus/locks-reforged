@@ -1,5 +1,7 @@
 package melonslise.locks.common.util;
 
+import melonslise.locks.common.key.Credential;
+
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -37,7 +39,7 @@ public class LockTest
 	@Test
 	void roundTripPreservesComboAndLocked()
 	{
-		Lock original = Lock.generate(42, 6, true, new Random(1L));
+		Lock original = Lock.generate(new Credential.Legacy(42), 6, true, new Random(1L));
 		Lock restored = Lock.fromNbt(Lock.toNbt(original));
 
 		assertEquals(original.getLength(), restored.getLength());
@@ -48,7 +50,7 @@ public class LockTest
 	@Test
 	void roundTripPreservesUnlockedState()
 	{
-		Lock original = Lock.generate(7, 4, false, new Random(2L));
+		Lock original = Lock.generate(new Credential.Legacy(7), 4, false, new Random(2L));
 		Lock restored = Lock.fromNbt(Lock.toNbt(original));
 		assertFalse(restored.isLocked());
 	}
@@ -59,7 +61,7 @@ public class LockTest
 		// A combo that diverged from the id seed was deliberately set by somebody; it is not public knowledge
 		// and must be restored verbatim rather than rerolled or regenerated.
 		byte[] custom = {3, 0, 2, 1};
-		Lock original = Lock.restore(99, custom, true);
+		Lock original = Lock.restore(new Credential.Legacy(99), custom, true);
 		Lock restored = Lock.fromNbt(Lock.toNbt(original));
 		assertArrayEquals(custom, pins(restored));
 	}
@@ -68,7 +70,7 @@ public class LockTest
 	void restoreDoesNotAliasItsInput()
 	{
 		byte[] combo = {2, 0, 1};
-		Lock lock = Lock.restore(5, combo, true);
+		Lock lock = Lock.restore(new Credential.Legacy(5), combo, true);
 		combo[0] = 1;
 		combo[1] = 2;
 		assertArrayEquals(new byte[] {2, 0, 1}, pins(lock), "a lock must not share its combo array with the caller");
@@ -77,10 +79,10 @@ public class LockTest
 	@Test
 	void copyIsEqualButIndependent()
 	{
-		Lock original = Lock.restore(11, new byte[] {1, 3, 0, 2}, true);
+		Lock original = Lock.restore(new Credential.Legacy(11), new byte[] {1, 3, 0, 2}, true);
 		Lock copy = original.copy();
 		assertNotSame(original, copy);
-		assertEquals(original.id, copy.id);
+		assertEquals(original.credential, copy.credential);
 		assertEquals(original.isLocked(), copy.isLocked());
 		assertArrayEquals(pins(original), pins(copy));
 
@@ -104,7 +106,7 @@ public class LockTest
 		Lock restored = Lock.fromNbt(legacy);
 		assertArrayEquals(LockSecretPolicy.deriveLegacyReroll(0x0123456789ABCDEFL, id, length), pins(restored));
 		assertTrue(restored.isLocked(), "the migration must not disturb the locked state");
-		assertEquals(id, restored.id, "the migration must never rotate the credential");
+		assertEquals(new Credential.Legacy(id), restored.credential, "the migration must never rotate the credential");
 	}
 
 	@Test
@@ -169,10 +171,10 @@ public class LockTest
 	void decodedClientViewRefusesToAnswerPins()
 	{
 		FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
-		Lock.toBuf(buf, Lock.generate(555, 5, true, new Random(3L)));
+		Lock.toBuf(buf, Lock.generate(new Credential.Legacy(555), 5, true, new Random(3L)));
 		Lock view = Lock.fromBuf(buf);
 
-		assertEquals(555, view.id);
+		assertEquals(new Credential.Legacy(555), view.credential);
 		assertEquals(5, view.getLength());
 		assertTrue(view.isLocked());
 		assertFalse(view.hasCombo());
@@ -184,14 +186,14 @@ public class LockTest
 	void malformedDecodedLengthIsBounded()
 	{
 		FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
-		buf.writeInt(1);
+		Credential.toBuf(buf, new Credential.Legacy(1));
 		buf.writeInt(Integer.MAX_VALUE);
 		buf.writeBoolean(true);
 		Lock view = Lock.fromBuf(buf);
 		assertTrue(view.getLength() >= LockSecretPolicy.MIN_LENGTH && view.getLength() <= LockSecretPolicy.MAX_LENGTH);
 
 		FriendlyByteBuf negative = new FriendlyByteBuf(Unpooled.buffer());
-		negative.writeInt(1);
+		Credential.toBuf(negative, new Credential.Legacy(1));
 		negative.writeInt(-8);
 		negative.writeBoolean(true);
 		assertTrue(Lock.fromBuf(negative).getLength() >= LockSecretPolicy.MIN_LENGTH);
@@ -207,7 +209,7 @@ public class LockTest
 		// This is also why LocksUtil.closeDoors runs outside setLocked and on every lock-to-locked request
 		// rather than on the transition. If door closing hung off the observer, a lock that already reported
 		// locked would never close a door left open underneath it.
-		Lock lock = Lock.generate(7, 5, true, new Random(4L));
+		Lock lock = Lock.generate(new Credential.Legacy(7), 5, true, new Random(4L));
 		AtomicInteger notifications = new AtomicInteger();
 		Observer counter = new Observer()
 		{
@@ -229,5 +231,30 @@ public class LockTest
 
 		lock.setLocked(false);
 		assertEquals(1, notifications.get(), "re-opening an already-open lock must not notify");
+	}
+
+	@Test
+	void aModernCredentialSurvivesSavingAndNeverRunsTheLegacyMigration()
+	{
+		Credential modern = new Credential.Modern(java.util.UUID.randomUUID());
+		Lock original = Lock.generate(modern, 9, true, new Random(21L));
+		CompoundTag saved = Lock.toNbt(original);
+		assertFalse(saved.contains(Lock.KEY_ID), "no integer credential is written for a modern lock");
+		Lock restored = Lock.fromNbt(saved);
+		assertEquals(modern, restored.credential);
+		assertEquals(9, restored.getLength());
+		for(int i = 0; i < 9; ++i)
+			assertEquals(original.getPin(i), restored.getPin(i), "a modern combination is restored exactly");
+	}
+
+	@Test
+	void aRecordWithAMissingOrMalformedCredentialIsRefusedNotGivenOne()
+	{
+		CompoundTag missing = Lock.toNbt(Lock.generate(new Credential.Legacy(3), 4, true, new Random(1L)));
+		missing.remove(Lock.KEY_ID);
+		assertThrows(Lock.MalformedCredentialException.class, () -> Lock.fromNbt(missing));
+		CompoundTag wrongType = Lock.toNbt(Lock.generate(new Credential.Legacy(3), 4, true, new Random(1L)));
+		wrongType.putString(Lock.KEY_ID, "3");
+		assertThrows(Lock.MalformedCredentialException.class, () -> Lock.fromNbt(wrongType), "never quietly credential 0");
 	}
 }

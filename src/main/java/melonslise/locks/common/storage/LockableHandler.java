@@ -11,6 +11,8 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import javax.annotation.Nullable;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import melonslise.locks.Locks;
 import melonslise.locks.common.compat.door.DoorBinding;
@@ -23,6 +25,7 @@ import melonslise.locks.common.network.toclient.RemoveLockablePayload;
 import melonslise.locks.common.network.toclient.UpdateLockableGeometryPayload;
 import melonslise.locks.common.network.toclient.UpdateLockablePayload;
 import melonslise.locks.common.util.Cuboid6i;
+import melonslise.locks.common.util.LockEpoch;
 import melonslise.locks.common.util.Lockable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -32,7 +35,11 @@ import net.minecraft.world.level.chunk.LevelChunk;
 
 /*
  * Manages and handles logic for all LOADED lockables by accessing internal ChunkLockData objects.
- * This means that there is no way of getting a list of ALL lockables in a world like before
+ * This means that there is no way of getting a list of ALL lockables in a world like before.
+ *
+ * Since 1.8.2, records whose footprint spans more than one chunk are also held by the dimension's LockRecordStore,
+ * which is their authority: a chunk loading an older copy, or a copy of a deleted or moved record, can no longer bring
+ * stale state back. See RecordAuthority.
  */
 public class LockableHandler implements Observer
 {
@@ -49,11 +56,16 @@ public class LockableHandler implements Observer
 	// snapshotLoaded() read therefore happen under this monitor.
 	private final Object mutex = new Object();
 
-	// Server-side persistent backing for lastId (resolved lazily). Null on the client.
+	// Server-side persistent backing for lastId (resolved lazily). Null on the client. Written last when resolving, so a
+	// thread that sees it also sees the store below.
 	private volatile LocksSavedData savedData;
+	// Server-side authority for records spanning several chunks (resolved with savedData). Null on the client.
+	private volatile LockRecordStore store;
 
 	// One-time diagnostic: an off-thread id allocation before initIds() bootstrapped the persisted counter.
 	private static final AtomicBoolean OFF_THREAD_NEXTID_LOGGED = new AtomicBoolean(false);
+	// Record ids already reported as conflicting copies, so a conflict is logged once per id and server run.
+	private final IntSet reportedConflicts = new IntOpenHashSet();
 
 	public LockableHandler(Level world)
 	{
@@ -74,17 +86,27 @@ public class LockableHandler implements Observer
 		net.minecraft.server.MinecraftServer server = sl.getServer();
 		if(server == null || !server.isSameThread())
 			return null;
-		this.savedData = sl.getDataStorage().computeIfAbsent(LocksSavedData.FACTORY, LocksSavedData.NAME);
+		this.store = sl.getDataStorage().computeIfAbsent(LockRecordStore.FACTORY, LockRecordStore.NAME);
+		LocksSavedData data = sl.getDataStorage().computeIfAbsent(LocksSavedData.FACTORY, LocksSavedData.NAME);
 		// Bootstrap the in-memory counter from the persisted value so ids stay unique across restarts.
-		if(this.savedData.getLastId() > this.lastId.get())
-			this.lastId.set(this.savedData.getLastId());
-		return this.savedData;
+		if(data.getLastId() > this.lastId.get())
+			this.lastId.set(data.getLastId());
+		this.savedData = data;
+		return data;
 	}
 
 	// Resolves the persisted counter on the main thread (call from LevelEvent.Load). No-op on the client.
 	public void initIds()
 	{
 		this.savedData();
+	}
+
+	/** The dimension's record store, or null on the client (or off the main thread before it was resolved). */
+	@Nullable
+	public LockRecordStore store()
+	{
+		this.savedData();
+		return this.store;
 	}
 
 	// Persists the id high-water-mark, but only on the main server thread (DimensionDataStorage mutation).
@@ -148,12 +170,20 @@ public class LockableHandler implements Observer
 		return st != null ? st.get() : null;
 	}
 
+	/** Adds a record within 'Max Lockable Volume' (a door binding is bounded by its member limit instead). */
 	public boolean add(Lockable lkb)
 	{
-		// A plain cuboid keeps the manual 'Max Lockable Volume' limit. A recognised door assembly is bounded by its own
-		// member limit instead, since its broad bounds include gaps that are not protected.
+		return this.add(lkb, LocksServerConfig.MAX_LOCKABLE_VOLUME.get());
+	}
+
+	/** Adds a record whose validated target allows a different plain-cuboid volume (a whole Create vault). */
+	public boolean add(Lockable lkb, int maxVolume)
+	{
+		// A plain cuboid keeps the given volume limit ('Max Lockable Volume' unless a validated target such as a whole
+		// Create vault supplies its own). A recognised door assembly is bounded by its own member limit instead, since
+		// its broad bounds include gaps that are not protected.
 		DoorBinding binding = lkb.binding;
-		if(binding == null ? lkb.bb.volume() > LocksServerConfig.MAX_LOCKABLE_VOLUME.get() : binding.memberCount() > DoorCompat.limits().maxMembers())
+		if(binding == null ? lkb.bb.volume() > maxVolume : binding.memberCount() > DoorCompat.limits().maxMembers())
 			return false;
 		List<LevelChunk> chs = lkb.bb.<LevelChunk>containedChunksTo((x, z) ->
 		{
@@ -168,6 +198,12 @@ public class LockableHandler implements Observer
 		if(chs == null)
 			return false;
 
+		// The authority first, so the record is canonical before anything can observe it. A record coming back under an
+		// id that was deleted (a lock Carry On picked up and placed again) is made authoritative too: its tombstone goes,
+		// and a stale copy left at its old position is recognised as outside its footprint.
+		LockRecordStore store = this.world.isClientSide ? null : this.store();
+		if(store != null && (lkb.spansChunks() || store.isDeleted(lkb.id)))
+			store.put(lkb);
 		// Add to chunk
 		for(int a = 0; a < chs.size(); ++a)
 			ChunkLockData.add(chs.get(a), lkb);
@@ -178,6 +214,7 @@ public class LockableHandler implements Observer
 			this.lockables.put(lkb.id, lkb);
 		}
 		lkb.addObserver(this);
+		LockEpoch.bump();
 		// Do client/server extras
 		if(this.world.isClientSide)
 			lkb.swing(10);
@@ -188,6 +225,9 @@ public class LockableHandler implements Observer
 
 	public void addDirect(Lockable lkb)
 	{
+		LockRecordStore store = this.world.isClientSide ? null : this.store();
+		if(store != null && (lkb.spansChunks() || store.isDeleted(lkb.id)))
+			store.put(lkb);
 		synchronized(this.mutex)
 		{
 			this.lockables.put(lkb.id, lkb);
@@ -200,23 +240,23 @@ public class LockableHandler implements Observer
 				ChunkLockData.add(ch, lkb);
 			return false;
 		});
+		LockEpoch.bump();
 		if(this.world.isClientSide)
 			lkb.swing(10);
 	}
 
+	/**
+	 * Removes a record from the world. Never loads a chunk: the copies in loaded chunks go now, and on the server the
+	 * record's authority remembers the deletion (a tombstone naming every chunk of its footprint), so a copy still on
+	 * disk in a chunk that was not loaded, or not yet saved, is dropped whenever that chunk loads instead of coming back.
+	 */
 	public boolean remove(int id)
 	{
 		Lockable lkb = this.lockables.get(id);
 		if(lkb == this.lockables.defaultReturnValue())
 			return false;
-		// On the server, FORCE-LOAD every chunk the lockable spans so its on-disk copy is removed from all of
-		// them. Previously a multi-chunk lockable removed while one of its chunks was unloaded left a stale copy
-		// on disk; registerChunkStorage then resurrected it as canonical on reload (a removed lock reappearing).
-		// The chunks already exist on disk (the lockable was placed there), so this loads, it does not generate.
-		// On the client we never force-load (it would corrupt the client chunk lifecycle) — best-effort only.
-		List<LevelChunk> chs = this.world.isClientSide
-			? lkb.bb.containedChunksTo((x, z) -> this.world.hasChunk(x, z) ? this.world.getChunk(x, z) : null, false)
-			: lkb.bb.containedChunksTo((x, z) -> this.world.getChunk(x, z), false);
+		List<LevelChunk> chs = lkb.bb.containedChunksTo((x, z) -> this.world.getChunkSource().getChunkNow(x, z), false);
+		boolean everyChunkLoaded = !chs.contains(null);
 
 		// Remove from chunk
 		for(int a = 0; a < chs.size(); ++a)
@@ -231,9 +271,13 @@ public class LockableHandler implements Observer
 			this.lockables.remove(id);
 		}
 		lkb.deleteObserver(this);
+		LockEpoch.bump();
 		// Do client/server extras
 		if(this.world.isClientSide)
 			return true;
+		LockRecordStore store = this.store();
+		if(store != null && (store.contains(id) || lkb.spansChunks() || !everyChunkLoaded))
+			store.delete(lkb);
 		this.syncRemove(lkb);
 		return true;
 	}
@@ -241,9 +285,9 @@ public class LockableHandler implements Observer
 	/**
 	 * Moves a record to new door geometry in one step: its binding, its broad bounds, the chunk indexes holding it, the
 	 * dirty flags of every chunk involved and every tracking client. The record keeps its identity, lock, combination,
-	 * item, owner and observers, so this is never a remove-and-add (which would force-load every covered chunk and drop
-	 * picking sessions). Refused, with nothing changed, when a chunk it must move between is not loaded: a stale copy
-	 * would otherwise stay behind on disk. Server side; the client mirrors it from UpdateLockableGeometryPayload.
+	 * item, owner and observers, so this is never a remove-and-add (which would drop picking sessions). Refused, with
+	 * nothing changed, when a chunk it must move between is not loaded: a stale copy would otherwise stay behind on disk.
+	 * Server side; the client mirrors it from UpdateLockableGeometryPayload.
 	 */
 	public boolean updateGeometry(Lockable lkb, @Nullable DoorBinding binding)
 	{
@@ -261,6 +305,14 @@ public class LockableHandler implements Observer
 					return false;
 		}
 		lkb.setGeometry(newBB, binding);
+		// A moved record is always kept by the authority: a copy left on disk in a chunk it no longer touches must be
+		// recognisable as stale whichever chunk loads first.
+		LockRecordStore store = this.world.isClientSide ? null : this.store();
+		if(store != null)
+		{
+			store.put(lkb);
+			store.changed(lkb);
+		}
 		for(long key : oldChunks)
 			if(!newChunks.contains(key))
 			{
@@ -274,6 +326,7 @@ public class LockableHandler implements Observer
 			if(ch != null)
 				ChunkLockData.add(ch, lkb);
 		}
+		LockEpoch.bump();
 		if(this.world instanceof ServerLevel serverWorld)
 		{
 			LocksSync.invalidateCapabilities(serverWorld, oldBB, oldBinding);
@@ -301,34 +354,93 @@ public class LockableHandler implements Observer
 	// once for the same chunk, and deterministic regardless of the order adjacent chunks load.
 	public void registerChunkStorage(LevelChunk chunk, ChunkLockData storage, boolean sync)
 	{
+		LockRecordStore store = this.world.isClientSide ? null : this.store();
+		long chunkKey = chunk.getPos().toLong();
+		boolean changed = false;
 		for(Lockable parsed : storage.snapshot())
 		{
 			this.advanceLastId(parsed.id);
 			Lockable canonical;
-			boolean added;
 			synchronized(this.mutex)
 			{
 				canonical = this.lockables.get(parsed.id);
-				added = canonical == this.lockables.defaultReturnValue();
-				if(added)
+			}
+			Lockable target;
+			if(store != null)
+			{
+				Lockable stored = store.get(parsed.id);
+				RecordAuthority.Verdict verdict = RecordAuthority.judge(stored != null, stored == null ? 0L : stored.recordRevision, parsed.recordRevision,
+					stored != null && LockRecordStore.chunksOf(stored).contains(chunkKey), store.isDeleted(parsed.id));
+				if(verdict == RecordAuthority.Verdict.DROP_DELETED || verdict == RecordAuthority.Verdict.DROP_OUTSIDE)
 				{
-					// First occupied chunk to load this lockable -> it becomes the canonical runtime instance.
-					this.lockables.put(parsed.id, parsed);
-					canonical = parsed;
+					// A stale copy of a deleted or moved record: it leaves this chunk (which is then saved without it).
+					ChunkLockData.remove(chunk, parsed.id);
+					Locks.LOGGER.debug("Dropped a stale copy of lock record {} from chunk {} ({})", parsed.id, chunk.getPos(), verdict);
+					continue;
+				}
+				if(verdict == RecordAuthority.Verdict.USE_STORED)
+					target = stored;
+				else if(canonical != null)
+					target = canonical;
+				else
+					target = parsed;
+				if(target != stored && (target.spansChunks() || stored != null))
+				{
+					if(stored != null && canonical == null)
+						Locks.LOGGER.warn("Lock record {} in chunk {} is newer (revision {}) than its stored authority (revision {}); using the newer copy", parsed.id, chunk.getPos(), parsed.recordRevision, stored.recordRevision);
+					if(canonical == null || canonical == target)
+						store.put(target);
 				}
 			}
-			if(added)
-				parsed.addObserver(this);
-			else if(canonical != parsed)
+			else
+				target = canonical != null ? canonical : parsed;
+			if(target != parsed)
+				this.reportConflict(target, parsed, chunk);
+			boolean added = false;
+			synchronized(this.mutex)
 			{
-				// A neighbouring occupied chunk already loaded this lockable (chunk-border case). Point this
-				// chunk's storage at the canonical instance so every occupied chunk references the same object
-				// and a stale chunk copy can never overwrite live runtime state.
-				ChunkLockData.add(chunk, canonical);
+				Lockable current = this.lockables.get(target.id);
+				if(current == null)
+				{
+					this.lockables.put(target.id, target);
+					added = true;
+				}
+				else
+					target = current;
+			}
+			if(added)
+			{
+				target.addObserver(this);
+				changed = true;
+			}
+			if(target != parsed)
+			{
+				// Another chunk (or the authority) already provided this record. Point this chunk's storage at the
+				// canonical instance so every occupied chunk references the same object and a stale chunk copy can
+				// never overwrite live runtime state.
+				ChunkLockData.add(chunk, target);
 			}
 			if(sync && !this.world.isClientSide)
-				this.syncAddToChunk(canonical, chunk);
+				this.syncAddToChunk(target, chunk);
 		}
+		if(changed)
+			LockEpoch.bump();
+	}
+
+	// Two saved copies of one record that disagree without either being newer can only come from saves made before
+	// 1.8.2 (or a lost authority file). The loaded one is kept; nothing is re-rolled, and no credential is invented.
+	private void reportConflict(Lockable kept, Lockable copy, LevelChunk chunk)
+	{
+		boolean newer = copy.recordRevision > kept.recordRevision;
+		if(!newer && kept.lock.isLocked() == copy.lock.isLocked() && kept.lock.credential.equals(copy.lock.credential))
+			return;
+		synchronized(this.reportedConflicts)
+		{
+			if(!this.reportedConflicts.add(kept.id))
+				return;
+		}
+		Locks.LOGGER.warn("Lock record {}: the copy saved in chunk {} ({}, revision {}) disagrees with the copy in use ({}, revision {}); keeping the one in use. Check the lock with /locks info",
+			kept.id, chunk.getPos(), copy.lock.isLocked() ? "locked" : "unlocked", copy.recordRevision, kept.lock.isLocked() ? "locked" : "unlocked", kept.recordRevision);
 	}
 
 	// Drops the given (snapshotted) lockables from the world index when their chunk unloads, but only once
@@ -347,12 +459,13 @@ public class LockableHandler implements Observer
 					this.lockables.remove(lkb.id);
 				}
 				lkb.deleteObserver(this);
+				LockEpoch.bump();
 			}
 		}
 	}
 
 	// Marks every currently-loaded chunk the lockable occupies as unsaved, so lock-state changes that span a
-	// chunk border persist consistently. Server-side only.
+	// chunk border persist consistently. Server-side only. The authority (when the record has one) is saved too.
 	public void markDirty(Lockable lkb)
 	{
 		if(this.world.isClientSide)
@@ -364,18 +477,32 @@ public class LockableHandler implements Observer
 				ch.setUnsaved(true);
 			return false;
 		});
+		LockRecordStore store = this.store();
+		if(store != null)
+			store.changed(lkb);
+	}
+
+	/** A durable change no observer reports (a rerolled combination, a removal policy): a new revision, saved and synced. */
+	public void markChanged(Lockable lkb)
+	{
+		++lkb.recordRevision;
+		this.markDirty(lkb);
+		this.syncUpdate(lkb);
 	}
 
 	// Preserve Forge parity: lock observers dirty occupied chunks and sync state changes.
 	@Override
 	public void update(Observable o, Object arg)
 	{
-		if(this.world.isClientSide || !(o instanceof Lockable))
+		if(!(o instanceof Lockable lockable))
 			return;
-		Lockable lockable = (Lockable) o;
+		LockEpoch.bump();
+		if(this.world.isClientSide)
+			return;
 		// Persist the state change across ALL occupied chunks, not just whichever one triggered it.
 		this.markDirty(lockable);
 		this.syncUpdate(lockable);
+		LockStateListeners.fire(this.world, lockable);
 	}
 
 	// Server-side client sync. Every one of these also drops the cached block capabilities over the lockable, so the

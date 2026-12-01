@@ -1,5 +1,7 @@
 package melonslise.locks.common.util;
 
+import melonslise.locks.common.key.Credential;
+
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -77,10 +79,10 @@ public class LockRerollTest
 	@Test
 	void lockRerollKeepsCredentialLengthAndState()
 	{
-		Lock lock = Lock.generate(1234, 7, true, new Random(3L));
+		Lock lock = Lock.generate(new Credential.Legacy(1234), 7, true, new Random(3L));
 		byte[] before = pins(lock);
 		lock.reroll(new Random(77L));
-		assertEquals(1234, lock.id, "keys must keep fitting");
+		assertEquals(new Credential.Legacy(1234), lock.credential, "keys must keep fitting");
 		assertEquals(7, lock.getLength());
 		assertTrue(lock.isLocked());
 		assertFalse(Arrays.equals(before, pins(lock)));
@@ -90,7 +92,7 @@ public class LockRerollTest
 	@Test
 	void rerollSurvivesSaveAndLoad()
 	{
-		Lock lock = Lock.generate(55, 9, true, new Random(8L));
+		Lock lock = Lock.generate(new Credential.Legacy(55), 9, true, new Random(8L));
 		lock.reroll(new Random(13L));
 		Lock restored = Lock.fromNbt(Lock.toNbt(lock));
 		assertArrayEquals(pins(lock), pins(restored), "a rerolled combination must persist exactly");
@@ -101,13 +103,13 @@ public class LockRerollTest
 	{
 		byte[] start = {0, 1, 2, 3, 4, 5, 6, 7};
 		// Same server entropy, very different ids: the same result, so the id contributes nothing a client could use.
-		Lock a = Lock.restore(1, start, true);
-		Lock b = Lock.restore(999_999, start, true);
+		Lock a = Lock.restore(new Credential.Legacy(1), start, true);
+		Lock b = Lock.restore(new Credential.Legacy(999_999), start, true);
 		a.reroll(new Random(21L));
 		b.reroll(new Random(21L));
 		assertArrayEquals(pins(a), pins(b));
 		// Same id, different entropy: different results, so the entropy is what decides.
-		Lock c = Lock.restore(1, start, true);
+		Lock c = Lock.restore(new Credential.Legacy(1), start, true);
 		c.reroll(new Random(22L));
 		assertFalse(Arrays.equals(pins(a), pins(c)));
 	}
@@ -115,7 +117,7 @@ public class LockRerollTest
 	@Test
 	void clientViewCannotBeRerolled()
 	{
-		Lock view = Lock.clientView(5, 4, true);
+		Lock view = Lock.clientView(new Credential.Legacy(5), 4, true);
 		assertThrows(IllegalStateException.class, () -> view.reroll(new Random()));
 	}
 }

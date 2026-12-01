@@ -33,6 +33,14 @@ public final class LocksModEvents
 		e.enqueueWork(RespawningStructuresCompat::init);
 		e.enqueueWork(CarryOnCompat::init);
 		e.enqueueWork(melonslise.locks.common.compat.door.CreateMovementCompat::register);
+		e.enqueueWork(() ->
+		{
+			// Apply every accepted Create hook now, so the support decision and the startup report rest on confirmed hooks.
+			melonslise.locks.common.compat.create.CreateCompat.confirmHooks();
+			melonslise.locks.common.compat.create.CreateCompat.logStartupSummary();
+			if(melonslise.locks.common.compat.create.CreateCompat.installed())
+				melonslise.locks.common.storage.LockStateListeners.register(melonslise.locks.common.compat.create.CreateVaultLocks::onLockChanged);
+		});
 	}
 
 	@SubscribeEvent

@@ -10,6 +10,9 @@ import org.junit.jupiter.api.Test;
 
 import melonslise.locks.common.init.LocksDataComponents;
 import melonslise.locks.common.init.LocksItems;
+import melonslise.locks.common.key.Credential;
+import melonslise.locks.common.key.KeyCredentials;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.item.ItemStack;
@@ -166,37 +169,87 @@ public class LocksItemDataTest
 		assertFalse(stack.has(DataComponents.CUSTOM_DATA));
 	}
 
-	// --- id allocation ---
+	// --- credentials ---
 
 	@Test
-	void getOrSetNeverRegeneratesAnIdTheStackAlreadyHas()
+	void initializingALockNeverReplacesACredentialItAlreadyHas()
 	{
-		ItemStack typed = new ItemStack(LocksItems.KEY.get());
+		ItemStack typed = new ItemStack(LocksItems.IRON_LOCK.get());
 		LocksItemData.setLockId(typed, 7);
-		assertEquals(7, LocksItemData.getOrSetLockId(typed));
-		assertEquals(7, LocksItemData.getOrSetLockId(typed));
+		assertEquals(new Credential.Legacy(7), KeyCredentials.initializeLock(typed).orElseThrow());
+		assertEquals(new Credential.Legacy(7), KeyCredentials.initializeLock(typed).orElseThrow());
 
-		// Including while the id is still only in the legacy NBT.
+		// Including while the credential is still only in the legacy NBT.
 		ItemStack legacy = legacyLock();
-		assertEquals(42, LocksItemData.getOrSetLockId(legacy));
+		assertEquals(new Credential.Legacy(42), KeyCredentials.initializeLock(legacy).orElseThrow());
 	}
 
 	@Test
-	void getOrSetRollsAndKeepsAnIdWhenThereIsNone()
+	void aFreshLockGetsOneModernCredentialAndKeepsIt()
+	{
+		ItemStack stack = new ItemStack(LocksItems.IRON_LOCK.get());
+		Credential rolled = KeyCredentials.initializeLock(stack).orElseThrow();
+		assertTrue(rolled instanceof Credential.Modern, "new locks get a 128-bit credential");
+		assertEquals(rolled, KeyCredentials.initializeLock(stack).orElseThrow());
+		assertEquals(((Credential.Modern) rolled).value(), stack.get(LocksDataComponents.CREDENTIAL.get()));
+		assertFalse(stack.has(LocksDataComponents.LOCK_ID.get()), "a stack carries one credential format only");
+	}
+
+	@Test
+	void readingNeverPairsAKey()
+	{
+		// An unpaired key is inert: no read, ring scan or initialization path may give it a credential.
+		ItemStack key = new ItemStack(LocksItems.KEY.get());
+		assertEquals(Credential.Status.MISSING, KeyCredentials.read(key).status());
+		assertTrue(KeyCredentials.initializeLock(key).isEmpty());
+		assertTrue(KeyCredentials.keyCredential(key).isEmpty());
+		assertTrue(key.getComponentsPatch().isEmpty());
+		assertTrue(KeyCredentials.initializeLock(ItemStack.EMPTY).isEmpty());
+	}
+
+	@Test
+	void writingOneFormatRemovesTheOther()
 	{
 		ItemStack stack = new ItemStack(LocksItems.KEY.get());
-		int rolled = LocksItemData.getOrSetLockId(stack);
-		assertEquals(rolled, LocksItemData.getOrSetLockId(stack));
-		assertEquals(rolled, stack.get(LocksDataComponents.LOCK_ID.get()));
+		LocksItemData.setLockId(stack, 9);
+		Credential modern = new Credential.Modern(UUID.nameUUIDFromBytes(new byte[] { 9 }));
+		LocksItemData.writeCredential(stack, modern);
+		assertEquals(modern, LocksItemData.readCredential(stack).credential());
+		assertFalse(stack.has(LocksDataComponents.LOCK_ID.get()));
+		LocksItemData.writeCredential(stack, new Credential.Legacy(9));
+		assertFalse(stack.has(LocksDataComponents.CREDENTIAL.get()));
+		assertTrue(LocksItemData.getLockId(stack).isPresent());
 	}
 
 	@Test
-	void copyLockIdGivesBothStacksTheSameId()
+	void aMalformedLegacyCredentialIsKeptAndNeverReplaced()
 	{
-		ItemStack from = legacyLock();
-		ItemStack to = new ItemStack(LocksItems.KEY.get());
-		LocksItemData.copyLockId(from, to);
-		assertEquals(42, LocksItemData.getLockId(to).getAsInt());
+		ItemStack lock = new ItemStack(LocksItems.IRON_LOCK.get());
+		CompoundTag legacy = new CompoundTag();
+		legacy.putString(LocksItemData.KEY_ID, "not-an-id");
+		lock.set(DataComponents.CUSTOM_DATA, CustomData.of(legacy));
+		LocksItemData.migrateLegacy(lock);
+		assertEquals(Credential.Status.MALFORMED, KeyCredentials.read(lock).status());
+		assertTrue(KeyCredentials.initializeLock(lock).isEmpty(), "a malformed credential is not permission to invent one");
+		assertTrue(customData(lock).contains(LocksItemData.KEY_ID));
+	}
+
+	@Test
+	void aForgeModernCredentialMigratesToItsComponent()
+	{
+		// Forge 1.8.2 stores new credentials as a 4-int "Credential" array; a stray older "Id" beside it is dropped.
+		UUID uuid = UUID.nameUUIDFromBytes(new byte[] { 42 });
+		ItemStack lock = new ItemStack(LocksItems.IRON_LOCK.get());
+		CompoundTag legacy = new CompoundTag();
+		legacy.putIntArray(Credential.KEY_MODERN, UUIDUtil.uuidToIntArray(uuid));
+		legacy.putInt(LocksItemData.KEY_ID, 5);
+		lock.set(DataComponents.CUSTOM_DATA, CustomData.of(legacy));
+		assertEquals(new Credential.Modern(uuid), KeyCredentials.read(lock).credential(), "readable before migration");
+		LocksItemData.migrateLegacy(lock);
+		assertEquals(uuid, lock.get(LocksDataComponents.CREDENTIAL.get()));
+		assertFalse(lock.has(LocksDataComponents.LOCK_ID.get()));
+		assertFalse(customData(lock).contains(Credential.KEY_MODERN));
+		assertFalse(customData(lock).contains(LocksItemData.KEY_ID));
 	}
 
 	// --- baked length ---

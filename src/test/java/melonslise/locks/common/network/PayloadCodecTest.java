@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 
 import io.netty.buffer.Unpooled;
+import melonslise.locks.common.key.Credential;
 import melonslise.locks.Locks;
 import melonslise.locks.common.init.LocksItems;
 import melonslise.locks.common.item.LocksItemData;
@@ -52,7 +53,7 @@ public class PayloadCodecTest
 	{
 		ItemStack stack = new ItemStack(LocksItems.IRON_LOCK.get());
 		LocksItemData.setLockId(stack, id);
-		return new Lockable(new Cuboid6i(1, -60, 2, 2, -59, 4), Lock.generate(id, 5, true, new java.util.Random(123)), Transform.NORTH_MID, stack, id);
+		return new Lockable(new Cuboid6i(1, -60, 2, 2, -59, 4), Lock.generate(new Credential.Legacy(id), 5, true, new java.util.Random(123)), Transform.NORTH_MID, stack, id);
 	}
 
 	// --- payloads that need no registries ---
@@ -92,10 +93,13 @@ public class PayloadCodecTest
 	@Test
 	void updateLockableRoundTrips()
 	{
-		UpdateLockablePayload out = roundTrip(UpdateLockablePayload.STREAM_CODEC, new UpdateLockablePayload(1001, true), RegistryAccess.EMPTY);
+		UpdateLockablePayload out = roundTrip(UpdateLockablePayload.STREAM_CODEC, new UpdateLockablePayload(1001, true, false), RegistryAccess.EMPTY);
 		assertEquals(1001, out.id());
 		assertTrue(out.locked());
-		assertFalse(roundTrip(UpdateLockablePayload.STREAM_CODEC, new UpdateLockablePayload(1001, false), RegistryAccess.EMPTY).locked());
+		assertFalse(out.removable(), "a fixed lock's policy reaches the client");
+		UpdateLockablePayload open = roundTrip(UpdateLockablePayload.STREAM_CODEC, new UpdateLockablePayload(1001, false, true), RegistryAccess.EMPTY);
+		assertFalse(open.locked());
+		assertTrue(open.removable());
 	}
 
 	// --- payloads carrying a lockable, and so an ItemStack ---
@@ -106,7 +110,7 @@ public class PayloadCodecTest
 		Lockable out = roundTrip(AddLockablePayload.STREAM_CODEC, new AddLockablePayload(lockable(1001)), REGISTRIES).lockable();
 
 		assertEquals(1001, out.id);
-		assertEquals(1001, out.lock.id);
+		assertEquals(new Credential.Legacy(1001), out.lock.credential);
 		assertTrue(out.lock.isLocked());
 		assertEquals(5, out.lock.getLength());
 		assertFalse(out.lock.hasCombo());

@@ -21,6 +21,10 @@ config="locks.mixins.json"
 # Optional door-mod hooks; each is applied only for its verified mod version (DoorCompatMixinPlugin).
 [[mixins]]
 config="locks_doors.mixins.json"
+# Optional Create hooks (vault guard, wrench, merge and contraption refusal, mechanical crafter); applied only on a
+# verified Create release line (CreateCompatMixinPlugin).
+[[mixins]]
+config="locks_create.mixins.json"
 ${carryon_mixin_config}
 [[accessTransformers]]
 file="META-INF/accesstransformer.cfg"

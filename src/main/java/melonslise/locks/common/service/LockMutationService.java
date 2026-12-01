@@ -3,14 +3,17 @@ package melonslise.locks.common.service;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
+import java.util.TreeMap;
 
 import javax.annotation.Nullable;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import melonslise.locks.Locks;
+import melonslise.locks.common.compat.create.CreateVaultLocks;
+import melonslise.locks.common.compat.create.VaultResolution;
+import melonslise.locks.common.compat.create.VaultTopology;
+import melonslise.locks.common.compat.door.DoorBinding;
 import melonslise.locks.common.compat.door.DoorLockService;
 import melonslise.locks.common.compat.door.DoorTarget;
 import melonslise.locks.common.compat.door.LockStateResult;
@@ -18,19 +21,19 @@ import melonslise.locks.common.compat.door.adapter.LeafDoorAdapter;
 import melonslise.locks.common.config.LocksServerConfig;
 import melonslise.locks.common.container.LockPickingContainer;
 import melonslise.locks.common.init.LocksSoundEvents;
-import melonslise.locks.common.item.LockingItem;
 import melonslise.locks.common.service.LockMutationPolicy.Operation;
 import melonslise.locks.common.service.LockMutationPolicy.Outcome;
 import melonslise.locks.common.storage.ChunkLockData;
 import melonslise.locks.common.storage.LockableHandler;
 import melonslise.locks.common.storage.LocksLevelServices;
 import melonslise.locks.common.util.Cuboid6i;
-import melonslise.locks.common.util.Lock;
 import melonslise.locks.common.util.LockOrigin;
 import melonslise.locks.common.util.Lockable;
 import melonslise.locks.common.util.LocksUtil;
+import melonslise.locks.common.util.Transform;
 import melonslise.locks.common.worldgen.LockGenerationPolicy.Rejection;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -46,12 +49,13 @@ import net.minecraft.world.phys.Vec3;
  * The one server-side path for administrative lock changes: {@code /locks} commands and structure-respawn resets.
  * Callers parse, authorize and format; everything that touches lock state happens here, on the server thread.
  *
- * <p>Every operation runs in two phases. <b>Preflight</b> resolves the canonical records, proves that every chunk
- * they occupy is loaded through a non-loading lookup, validates their geometry and checks the configured budgets — and
- * throws before anything changes. <b>Commit</b> then mutates each record in place through the shared transition
- * ({@link LocksUtil#setLocked}), which closes doors, notifies observers (persistence and client sync), and keeps the
- * record's identity, key credential, tier, enchantments, owner and inventory untouched. Records are never removed and
- * re-added just to change their state.
+ * <p>Every operation runs in two phases. <b>Preflight</b> resolves the whole logical target (both halves of a double
+ * chest, every block of a Create vault, a door's members) or region, collects the canonical records that touch it,
+ * proves that every chunk of every one of them is loaded through a non-loading lookup, validates their geometry and
+ * checks the configured budgets — and throws before anything changes. <b>Commit</b> then mutates each record in place
+ * through the shared transition ({@link LocksUtil#setLocked}), which closes doors, notifies observers (persistence and
+ * client sync), and keeps the record's identity, key credential, tier, enchantments, owner and inventory untouched.
+ * Records are never removed and re-added just to change their state, and nothing here loads a chunk.
  *
  * <p>This is not a transaction across chunk files — normal saving gives no such guarantee — but a refused command
  * changes nothing, and an unexpected failure during commit is reported with the number of records already changed.
@@ -82,15 +86,35 @@ public final class LockMutationService
 	}
 
 	/**
-	 * Preflight result: distinct canonical records, in discovery order.
+	 * Preflight result: distinct canonical records, ordered by record id.
 	 *
 	 * @param records  the records an operation acts on
-	 * @param boundary records that only partly overlap a region; never acted on, reported by previews
+	 * @param boundary of those, the ones reaching outside a region (their whole footprint was checked too); empty for a
+	 *                 point target
+	 * @param target   what the selection resolved a point to, for diagnostics; null for a region
 	 */
-	public record Selection(List<Lockable> records, List<Lockable> boundary) {}
+	public record Selection(List<Lockable> records, List<Lockable> boundary, @Nullable Target target) {}
 
-	/** Commit result. {@code count} follows {@link LockMutationPolicy#counts}; the rest is diagnostic. */
-	public record Result(int count, int processed, int sessionsClosed, int viewsClosed) {}
+	/**
+	 * Commit result.
+	 *
+	 * @param matched   distinct records now in the requested state, including ones that already were (the command result)
+	 * @param changed   of those, records whose state, combination or door actually changed
+	 * @param processed records the operation visited
+	 */
+	public record Result(int matched, int changed, int processed, int sessionsClosed, int viewsClosed) {}
+
+	/**
+	 * The whole logical target behind one position.
+	 *
+	 * @param kind      what it is ({@code single_chest}, {@code double_chest}, {@code barrel}, {@code door}, {@code create_vault},
+	 *                  or {@code block} for anything else)
+	 * @param bounds    the volume the target occupies
+	 * @param binding   a modded door's exact members, when it is one
+	 * @param available false when part of it is in a chunk that is not loaded (or a vault's controller cannot be read)
+	 * @param vault     the verified vault, when it is one and complete
+	 */
+	public record Target(String kind, Cuboid6i bounds, @Nullable DoorBinding binding, boolean available, @Nullable VaultTopology vault, @Nullable String problem) {}
 
 	// ---- Preflight ----------------------------------------------------------------------------------------------
 
@@ -132,7 +156,7 @@ public final class LockMutationService
 	{
 		Int2ObjectMap<Lockable> loaded = handler.getLoaded();
 		Lockable current = loaded.get(lkb.id);
-		return current == loaded.defaultReturnValue() ? lkb : current;
+		return current == null ? lkb : current;
 	}
 
 	/**
@@ -180,8 +204,67 @@ public final class LockMutationService
 	}
 
 	/**
-	 * The distinct records whose protected volume contains {@code pos}. Either half of a double chest or a door finds
-	 * the same record. A lock spanning other blocks is returned whole.
+	 * The whole logical target at a loaded position. Reads loaded blocks only; a part in an unloaded chunk makes the
+	 * target unavailable instead of being loaded.
+	 */
+	public static Target resolveTarget(ServerLevel level, BlockPos pos)
+	{
+		Cuboid6i self = new Cuboid6i(pos, pos);
+		if(CreateVaultLocks.isVault(level.getBlockState(pos)))
+		{
+			VaultResolution res = CreateVaultLocks.resolve(level, pos);
+			if(res.valid())
+				return new Target("create_vault", res.topology().bounds(), null, true, res.topology(), null);
+			Cuboid6i shared = CreateVaultLocks.sharedVolume(level, pos);
+			return new Target("create_vault", shared == null ? self : shared, null, res.status() != VaultResolution.Status.UNAVAILABLE, null, "vault_" + res.status().id);
+		}
+		DoorTarget door = DoorLockService.resolveTarget(level, pos);
+		if(door.applicable() && door.adapter() != LeafDoorAdapter.VANILLA)
+		{
+			if(door.resolved())
+				return new Target("door", door.bounds(), door.binding(), true, null, null);
+			return new Target("door", self, null, true, null, door.outcome().id);
+		}
+		LockTargetResolver.Resolution res = LockTargetResolver.resolve(level, pos, LockTargetResolver.Mode.STRICT);
+		if(res.ok())
+			return new Target(res.target().kind().id, res.target().bounds(), null, true, null, null);
+		if(res.rejection() == Rejection.UNAVAILABLE_CHUNK)
+			return new Target("block", self, null, false, null, "unavailable_chunk");
+		return new Target("block", self, null, true, null, null);
+	}
+
+	/** Every distinct record that touches the target (or covers the position), in record-id order. Loaded chunks only. */
+	private static List<Lockable> recordsAt(ServerLevel level, LockableHandler handler, BlockPos pos, Target target)
+	{
+		TreeMap<Integer, Lockable> found = new TreeMap<>();
+		target.bounds().getContainedChunks((x, z) ->
+		{
+			LevelChunk chunk = level.getChunkSource().getChunkNow(x, z);
+			if(chunk == null)
+				return false;
+			for(Lockable lkb : reconciledRecords(handler, chunk))
+				if(lkb.covers(pos) || lkb.overlaps(target.bounds(), target.binding()))
+					found.putIfAbsent(lkb.id, canonical(handler, lkb));
+			return false;
+		});
+		return new ArrayList<>(found.values());
+	}
+
+	/**
+	 * Diagnostics only: the records covering exactly {@code pos} (or attached to the vault it belongs to), from loaded
+	 * chunks, without resolving or requiring the whole target. Never used to decide a mutation or a query.
+	 */
+	public static List<Lockable> recordsCovering(ServerLevel level, BlockPos pos) throws MutationException
+	{
+		LockableHandler handler = handler(level);
+		Cuboid6i self = new Cuboid6i(pos, pos);
+		return recordsAt(level, handler, pos, new Target("block", self, null, true, null, null));
+	}
+
+	/**
+	 * The distinct records protecting the logical target at {@code pos}: either half of a double chest, any member of a
+	 * Create vault or any block of a door finds the same records, including an older lock that covers only part of the
+	 * target. A lock spanning other blocks is returned whole.
 	 *
 	 * @param forMutation also require every chunk of every record loaded, valid geometry and the record budget
 	 */
@@ -190,27 +273,28 @@ public final class LockMutationService
 		if(!level.isInWorldBounds(pos))
 			throw error("out_of_world", pos.getX(), pos.getY(), pos.getZ());
 		LockableHandler handler = handler(level);
-		LevelChunk chunk = loadedChunk(level, pos.getX() >> 4, pos.getZ() >> 4);
-		Map<Integer, Lockable> found = new LinkedHashMap<>();
-		for(Lockable lkb : reconciledRecords(handler, chunk))
-			if(lkb.covers(pos))
-				found.putIfAbsent(lkb.id, canonical(handler, lkb));
-		List<Lockable> records = new ArrayList<>(found.values());
+		loadedChunk(level, pos.getX() >> 4, pos.getZ() >> 4);
+		Target target = resolveTarget(level, pos);
+		// A target that cannot be seen whole is an availability error, not "no lock": 0 would be a wrong answer.
+		if(!target.available())
+			throw error("target_unavailable", pos.getX(), pos.getY(), pos.getZ(), dim(level));
+		List<Lockable> records = recordsAt(level, handler, pos, target);
 		if(forMutation)
 		{
 			checkRecordBudget(records.size());
 			for(Lockable lkb : records)
 				validate(level, handler, lkb);
 		}
-		return new Selection(records, List.of());
+		return new Selection(records, List.of(), target);
 	}
 
 	/**
-	 * The distinct records whose whole protected volume lies inside {@code region}, collected from the region's chunk
-	 * stores (never by visiting blocks). Records that cross the region's boundary are returned separately and are
-	 * never acted on. Every chunk of the region must be loaded, and the region must fit the configured budgets.
+	 * The distinct records whose protected footprint intersects {@code region} (inclusive), collected from the region's
+	 * chunk indexes (never by visiting blocks). A record reaching outside the region is included and its whole footprint
+	 * is checked; it is also reported in {@link Selection#boundary}. Every chunk of the region must be loaded, and the
+	 * region must fit the configured budgets.
 	 */
-	public static Selection selectContained(ServerLevel level, LockRegion region, boolean forMutation) throws MutationException
+	public static Selection selectIntersecting(ServerLevel level, LockRegion region, boolean forMutation) throws MutationException
 	{
 		BlockPos min = new BlockPos(region.minX, region.minY, region.minZ), max = new BlockPos(region.maxX, region.maxY, region.maxZ);
 		if(!level.isInWorldBounds(min))
@@ -229,23 +313,24 @@ public final class LockMutationService
 		for(int cx = region.minChunkX(); cx <= region.maxChunkX(); ++cx)
 			for(int cz = region.minChunkZ(); cz <= region.maxChunkZ(); ++cz)
 				chunks.add(loadedChunk(level, cx, cz));
-		Map<Integer, Lockable> contained = new LinkedHashMap<>();
-		Map<Integer, Lockable> boundary = new LinkedHashMap<>();
+		Cuboid6i box = region.toCuboid();
+		TreeMap<Integer, Lockable> found = new TreeMap<>();
 		for(LevelChunk chunk : chunks)
 			for(Lockable lkb : reconciledRecords(handler, chunk))
-			{
-				if(!region.intersects(lkb.bb))
-					continue;
-				(region.contains(lkb.bb) ? contained : boundary).putIfAbsent(lkb.id, canonical(handler, lkb));
-			}
-		List<Lockable> records = new ArrayList<>(contained.values());
+				if(lkb.overlaps(box, null))
+					found.putIfAbsent(lkb.id, canonical(handler, lkb));
+		List<Lockable> records = new ArrayList<>(found.values());
+		List<Lockable> boundary = new ArrayList<>();
+		for(Lockable lkb : records)
+			if(!region.contains(lkb.bb))
+				boundary.add(lkb);
 		if(forMutation)
 		{
 			checkRecordBudget(records.size());
 			for(Lockable lkb : records)
 				validate(level, handler, lkb);
 		}
-		return new Selection(records, new ArrayList<>(boundary.values()));
+		return new Selection(records, boundary, null);
 	}
 
 	private static void checkRecordBudget(int records) throws MutationException
@@ -290,7 +375,7 @@ public final class LockMutationService
 				// is reported, never claimed as relocked.
 				LockStateResult result = LocksUtil.setLocked(level, lkb, true, source);
 				if(reroll)
-					handler.markDirty(lkb);
+					handler.markChanged(lkb);
 				if(!result.succeeded())
 				{
 					if(firstFailed == null)
@@ -310,8 +395,8 @@ public final class LockMutationService
 			}
 		}
 		if(firstFailed != null)
-			throw error("door_close_failed", failures, firstFailed.id, firstFailure.id, LockMutationPolicy.total(op, outcomes));
-		return new Result(LockMutationPolicy.total(op, outcomes), outcomes.size(), sessions, views);
+			throw error("door_close_failed", failures, firstFailed.id, firstFailure.id, LockMutationPolicy.matched(op, outcomes));
+		return new Result(LockMutationPolicy.matched(op, outcomes), LockMutationPolicy.changed(op, outcomes), outcomes.size(), sessions, views);
 	}
 
 	/**
@@ -339,13 +424,28 @@ public final class LockMutationService
 				throw commitFailure(Operation.UNLOCK, outcomes, lkb, e);
 			}
 		}
-		return new Result(LockMutationPolicy.total(Operation.UNLOCK, outcomes), outcomes.size(), sessions, 0);
+		return new Result(LockMutationPolicy.matched(Operation.UNLOCK, outcomes), LockMutationPolicy.changed(Operation.UNLOCK, outcomes), outcomes.size(), sessions, 0);
+	}
+
+	/** Applies an explicit removal policy to records. Returns how many changed. Persisted and synchronized. */
+	public static int setRemovable(ServerLevel level, List<Lockable> records, boolean removable) throws MutationException
+	{
+		LockableHandler handler = handler(level);
+		int changed = 0;
+		for(Lockable lkb : records)
+			if(lkb.removable != removable)
+			{
+				lkb.removable = removable;
+				handler.markChanged(lkb);
+				++changed;
+			}
+		return changed;
 	}
 
 	private static MutationException commitFailure(Operation op, List<Outcome> done, Lockable failed, RuntimeException e)
 	{
 		Locks.LOGGER.error("Lock {} failed on record {} after {} record(s) were already processed", op, failed.id, done.size(), e);
-		return error("commit_failed", failed.id, LockMutationPolicy.total(op, done), String.valueOf(e.getMessage()));
+		return error("commit_failed", failed.id, LockMutationPolicy.changed(op, done), String.valueOf(e.getMessage()));
 	}
 
 	/** Ends every player's picking session on this exact record, wherever they are. Returns how many ended. */
@@ -369,30 +469,80 @@ public final class LockMutationService
 
 	// ---- Ensure -------------------------------------------------------------------------------------------------
 
-	/** What {@code ensure} did: re-locked existing records, or created one new lock. */
-	public record EnsureResult(@Nullable Result relocked, @Nullable Lockable created, @Nullable LockTargetResolver.Kind kind)
+	/**
+	 * What {@code ensure} did: locked existing records again, or created one new lock.
+	 *
+	 * @param removableChanged records whose removal policy an explicit {@code removable} argument changed
+	 */
+	public record EnsureResult(@Nullable Result relocked, @Nullable Lockable created, @Nullable String kind, int removableChanged)
 	{
+		/** Distinct records now locked on the target: the command's result. */
 		public int count()
 		{
-			return this.created != null ? 1 : this.relocked == null ? 0 : this.relocked.count();
+			return this.created != null ? 1 : this.relocked == null ? 0 : this.relocked.matched();
 		}
 	}
 
 	/**
-	 * Re-locks the records covering {@code pos}, or — only when none exists — creates one plain lock of
-	 * {@code lockItem} on a supported target there (single chest, verified double chest, barrel, or door leaf).
+	 * Makes sure the target at {@code pos} is protected by a locked lock of {@code lockItem}.
 	 *
-	 * <p>An existing record always wins: its tier, enchantments, credential and combination are kept. A created lock
-	 * has a fresh credential: no command can recover the identity or secret of a record that was deleted, so keys
-	 * made for the old lock will not open it. The target's complete footprint must be loaded and must not partly
-	 * overlap another lock, and manual-placement restrictions (lockable blocks, maximum volume) still apply. No
-	 * random generation roll and no loot table are involved.
+	 * <p>Records already on the target always win: when every one of them is of the requested type they are kept (their
+	 * identity, tier, enchantments, credential, combination and keys) and locked again. A record of another type is a
+	 * conflict: it is reported and nothing changes, since replacing or "upgrading" it would silently break its keys.
+	 * Only a target with no record at all gets a new lock, created through the same validated placement as a player's:
+	 * a single chest, a verified double chest, a barrel, a door (a recognised modded door as a whole) or a complete
+	 * Create vault. A created lock has a fresh credential: no command can recover the identity of a lock that was
+	 * deleted. No random generation roll, loot table, held item or dropped item is involved.
+	 *
+	 * @param removable an explicit removal policy for the target's records, or null to keep existing records' policy and
+	 *                  give a new lock the normal default (removable)
 	 */
-	public static EnsureResult ensure(ServerLevel level, BlockPos pos, Item lockItem, @Nullable Entity source) throws MutationException
+	public static EnsureResult ensure(ServerLevel level, BlockPos pos, Item lockItem, @Nullable Boolean removable, @Nullable Entity source) throws MutationException
 	{
 		Selection existing = selectAt(level, pos, true);
-		if(!LockMutationPolicy.ensureCreates(existing.records().size()))
-			return new EnsureResult(relock(level, existing.records(), false, source), null, null);
+		String requested = String.valueOf(BuiltInRegistries.ITEM.getKey(lockItem));
+		List<String> items = new ArrayList<>(existing.records().size());
+		for(Lockable lkb : existing.records())
+			items.add(String.valueOf(BuiltInRegistries.ITEM.getKey(lkb.stack.getItem())));
+		switch(LockMutationPolicy.ensure(items, requested))
+		{
+			case CONFLICT ->
+			{
+				Lockable other = existing.records().stream().filter(l -> !requested.equals(String.valueOf(BuiltInRegistries.ITEM.getKey(l.stack.getItem())))).findFirst().orElseThrow();
+				throw error("ensure_conflict", pos.getX(), pos.getY(), pos.getZ(), other.id, String.valueOf(BuiltInRegistries.ITEM.getKey(other.stack.getItem())), requested);
+			}
+			case REUSE ->
+			{
+				Result relocked = relock(level, existing.records(), false, source);
+				int policy = removable == null ? 0 : setRemovable(level, existing.records(), removable);
+				return new EnsureResult(relocked, null, existing.target() == null ? null : existing.target().kind(), policy);
+			}
+			default -> {}
+		}
+		boolean removableNew = removable == null || removable;
+		Target target = existing.target();
+		if(target == null)
+			throw error("unsupported_target", pos.getX(), pos.getY(), pos.getZ());
+
+		// A Create vault locks whole, as the complete vault its controller describes and every member confirms.
+		if(target.vault() != null || "create_vault".equals(target.kind()))
+		{
+			VaultResolution res = CreateVaultLocks.resolve(level, pos);
+			if(!res.valid())
+				throw error("vault_unresolved", pos.getX(), pos.getY(), pos.getZ(), res.message().getString());
+			VaultTopology vault = res.topology();
+			Component problem = CreateVaultLocks.placementProblem(level, vault);
+			if(problem != null)
+				throw error("vault_refused", pos.getX(), pos.getY(), pos.getZ(), problem.getString());
+			ItemStack stack = new ItemStack(lockItem);
+			DoorLockService.Placement placed = DoorLockService.placeCuboid(level, vault.bounds(), stack, Transform.fromDirection(net.minecraft.core.Direction.NORTH, net.minecraft.core.Direction.NORTH),
+				source, LockOrigin.COMMAND, CreateVaultLocks.maxLockVolume(), removableNew);
+			if(placed.result() != DoorLockService.PlaceResult.PLACED)
+				throw error("add_refused", describeBounds(vault.bounds()));
+			ContainerViewGuard.closeViews(level, placed.lockable().bb);
+			playAt(level, placed.lockable(), LocksSoundEvents.LOCK_CLOSE.get());
+			return new EnsureResult(null, placed.lockable(), target.kind(), 0);
+		}
 
 		// A recognised modded door (a garage, a big door, a tall door, Japanese or Create doors) locks whole through its
 		// adapter, under the same close-then-commit transaction as a player's lock. Plain vanilla leaves keep the path
@@ -403,12 +553,11 @@ public final class LockMutationService
 			if(!door.resolved())
 				throw error("door_unresolved", pos.getX(), pos.getY(), pos.getZ(), door.outcome().id);
 			ItemStack stack = new ItemStack(lockItem);
-			LockingItem.getOrSetId(stack);
-			DoorLockService.Placement placed = DoorLockService.placeOnDoor(level, door, stack, door.transform(), source, LockOrigin.COMMAND);
+			DoorLockService.Placement placed = DoorLockService.placeOnDoor(level, door, stack, door.transform(), source, LockOrigin.COMMAND, removableNew);
 			if(placed.result() != DoorLockService.PlaceResult.PLACED)
 				throw error("door_refused", pos.getX(), pos.getY(), pos.getZ(), placed.message() == null ? "" : placed.message().getString());
 			playAt(level, placed.lockable(), LocksSoundEvents.LOCK_CLOSE.get());
-			return new EnsureResult(null, placed.lockable(), LockTargetResolver.Kind.DOOR);
+			return new EnsureResult(null, placed.lockable(), "door", 0);
 		}
 		LockTargetResolver.Resolution res = LockTargetResolver.resolve(level, pos, LockTargetResolver.Mode.STRICT);
 		if(!res.ok())
@@ -419,10 +568,9 @@ public final class LockMutationService
 				throw error("unsupported_geometry", pos.getX(), pos.getY(), pos.getZ());
 			throw error("unsupported_target", pos.getX(), pos.getY(), pos.getZ());
 		}
-		LockTargetResolver.Target target = res.target();
-		LockableHandler handler = handler(level);
+		LockTargetResolver.Target vanilla = res.target();
 		List<int[]> missing = new ArrayList<>();
-		target.bounds().getContainedChunks((x, z) ->
+		vanilla.bounds().getContainedChunks((x, z) ->
 		{
 			if(level.getChunkSource().getChunkNow(x, z) == null)
 				missing.add(new int[] { x, z });
@@ -430,46 +578,25 @@ public final class LockMutationService
 		});
 		if(!missing.isEmpty())
 			throw error("unloaded_chunk", missing.get(0)[0], missing.get(0)[1], dim(level));
-		Lockable overlap = firstOverlap(level, handler, target.bounds());
+		Lockable overlap = DoorLockService.firstOverlap(level, vanilla.bounds(), null);
 		if(overlap != null)
-			throw error("partial_overlap", describeBounds(target.bounds()), overlap.id, describeBounds(overlap.bb));
-		for(BlockPos p : target.bounds().getContainedPos())
+			throw error("partial_overlap", describeBounds(vanilla.bounds()), overlap.id, describeBounds(overlap.bb));
+		for(BlockPos p : vanilla.bounds().getContainedPos())
 			if(!LocksServerConfig.canLock(level, p))
 				throw error("not_lockable", p.getX(), p.getY(), p.getZ());
-		if(target.bounds().volume() > LocksServerConfig.MAX_LOCKABLE_VOLUME.get())
-			throw error("too_large", target.bounds().volume(), LocksServerConfig.MAX_LOCKABLE_VOLUME.get());
+		if(vanilla.bounds().volume() > LocksServerConfig.MAX_LOCKABLE_VOLUME.get())
+			throw error("too_large", vanilla.bounds().volume(), LocksServerConfig.MAX_LOCKABLE_VOLUME.get());
 
-		ItemStack stack = new ItemStack(lockItem);
-		Lockable lkb = new Lockable(target.bounds(), Lock.from(stack), target.transform(), stack, level, LockOrigin.COMMAND);
-		if(!handler.add(lkb))
-			throw error("add_refused", describeBounds(target.bounds()));
-		// A freshly placed lock is locked: enforce "locked implies closed", stop any open view of the inventory, and
-		// revoke item handlers other mods cached while it was unlocked.
-		LocksUtil.closeDoors(level, lkb.bb, source);
-		ContainerViewGuard.closeViews(level, lkb.bb);
-		LocksUtil.revokeCachedHandlers(level, lkb.bb);
-		playAt(level, lkb, LocksSoundEvents.LOCK_CLOSE.get());
-		return new EnsureResult(null, lkb, target.kind());
-	}
-
-	@Nullable
-	private static Lockable firstOverlap(ServerLevel level, LockableHandler handler, Cuboid6i bounds)
-	{
-		Lockable[] hit = new Lockable[1];
-		bounds.getContainedChunks((x, z) ->
-		{
-			LevelChunk chunk = level.getChunkSource().getChunkNow(x, z);
-			if(chunk == null)
-				return false;
-			for(Lockable lkb : reconciledRecords(handler, chunk))
-				if(lkb.overlaps(bounds, null))
-				{
-					hit[0] = lkb;
-					return true;
-				}
-			return false;
-		});
-		return hit[0];
+		// The shared placement transaction: a door inside is closed and verified first, the record exists only then, and
+		// item handlers other mods cached while it was unlocked are revoked.
+		DoorLockService.Placement placed = DoorLockService.placeCuboid(level, vanilla.bounds(), new ItemStack(lockItem), vanilla.transform(), source, LockOrigin.COMMAND,
+			LocksServerConfig.MAX_LOCKABLE_VOLUME.get(), removableNew);
+		if(placed.result() != DoorLockService.PlaceResult.PLACED)
+			throw error("add_refused", describeBounds(vanilla.bounds()));
+		// A freshly placed lock is locked: stop any open view of the inventory.
+		ContainerViewGuard.closeViews(level, placed.lockable().bb);
+		playAt(level, placed.lockable(), LocksSoundEvents.LOCK_CLOSE.get());
+		return new EnsureResult(null, placed.lockable(), vanilla.kind().id, 0);
 	}
 
 	public static String describeBounds(Cuboid6i bb)

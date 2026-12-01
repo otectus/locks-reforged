@@ -42,6 +42,12 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 import melonslise.locks.common.util.LockOrigin;
+import melonslise.locks.common.compat.create.CreateVaultLocks;
+import melonslise.locks.common.compat.create.VaultResolution;
+import melonslise.locks.common.compat.create.VaultTopology;
+import melonslise.locks.common.key.KeyCredentials;
+import melonslise.locks.common.util.LockStacks;
+import melonslise.locks.common.util.LocksUtil;
 
 public class LockItem extends LockingItem
 {
@@ -76,10 +82,22 @@ public class LockItem extends LockingItem
 		return LocksItemData.getOwner(stack).orElse(null);
 	}
 
-	// WARNING: EXPECTS LOCKITEM STACK
-	public static byte getOrSetLength(ItemStack stack)
+	/**
+	 * The pin count this lock item will have when placed: its baked {@code Length}, or its tier's current length when none
+	 * is baked yet. Reads only. Expects a lock item.
+	 */
+	public static int getLength(ItemStack stack)
 	{
-		return (byte) LocksItemData.getOrSetLength(stack, LockTypeRegistry.getLockStats(stack.getItem()).length());
+		return LocksItemData.getLength(stack).orElse(LockTypeRegistry.getLockStats(stack.getItem()).length());
+	}
+
+	/** Bakes the tier's pin count into a lock stack that is about to be stored in a record. Idempotent. */
+	public static void bakeLength(ItemStack stack)
+	{
+		if(!(stack.getItem() instanceof LockItem))
+			return;
+		if(LocksItemData.getLength(stack).isEmpty())
+			LocksItemData.setLength(stack, LockTypeRegistry.getLockStats(stack.getItem()).length());
 	}
 
 	// WARNING: EXPECTS LOCKITEM STACK
@@ -95,8 +113,9 @@ public class LockItem extends LockingItem
 		BlockPos pos = ctx.getClickedPos();
 		if (!LocksServerConfig.canLock(world, pos))
 			return InteractionResult.PASS;
-		// Binding-aware: clicking any member of a locked garage finds its lock, so the interaction handler deals with it.
-		if(!DoorLockService.locksAt(world, pos).isEmpty())
+		// Binding- and vault-aware: clicking any member of a locked garage or Create vault finds its lock, so the
+		// interaction handler deals with it.
+		if(LocksUtil.intersecting(world, pos).findAny().isPresent())
 			return InteractionResult.PASS;
 		return LocksServerConfig.EASY_LOCK.get() ? this.easyLock(ctx) : this.freeLock(ctx);
 	}
@@ -114,6 +133,20 @@ public class LockItem extends LockingItem
 			Level world = ctx.getLevel();
 			select.set(null);
 			Cuboid6i selection = new Cuboid6i(pos1, pos);
+			// A Create vault is one shared inventory: a manual selection touching one must name exactly that one vault,
+			// which is then locked whole. Never a part of it, never two of them.
+			if (CreateVaultLocks.touchesVault(world, pos, pos1, selection))
+			{
+				if (world.isClientSide)
+					return InteractionResult.SUCCESS;
+				VaultResolution vault = CreateVaultLocks.resolveSelection(world, pos1, pos);
+				if (!vault.valid())
+				{
+					player.displayClientMessage(vault.message(), true);
+					return InteractionResult.FAIL;
+				}
+				return this.placeOnVault(ctx, vault.topology());
+			}
 			// A door with changing or irregular geometry (a garage, a big door) is only ever locked whole: a manual
 			// selection on it must name that one door and nothing else. Plain doors keep their manual cuboids.
 			DoorTarget door = bindingDoorIn(world, pos, pos1, selection);
@@ -134,6 +167,8 @@ public class LockItem extends LockingItem
 			}
 			ItemStack stack = ctx.getItemInHand();
 			ItemStack lockStack = this.lockStack(stack, player);
+			if (lockStack == null)
+				return InteractionResult.FAIL;
 			Transform tr = Transform.fromDirection(ctx.getClickedFace(), player.getDirection().getOpposite());
 			DoorLockService.Placement placement = DoorLockService.placeCuboid(world, selection, lockStack, tr, player, LockOrigin.PLAYER);
 			if (placement.result() != DoorLockService.PlaceResult.PLACED)
@@ -192,6 +227,19 @@ public class LockItem extends LockingItem
 		// A recognised door locks whole, through its adapter: every half, third, panel and paired leaf, closed and
 		// verified before the lock exists. A door Locks recognises but cannot resolve safely is refused with a reason;
 		// it never falls back to a one-panel lock.
+		// A Create vault is locked whole, as the complete multiblock its controller describes, or not at all.
+		if(CreateVaultLocks.isVault(world.getBlockState(pos)))
+		{
+			if(world.isClientSide)
+				return InteractionResult.SUCCESS;
+			VaultResolution vault = CreateVaultLocks.resolve(world, pos);
+			if(!vault.valid())
+			{
+				player.displayClientMessage(vault.message(), true);
+				return InteractionResult.FAIL;
+			}
+			return this.placeOnVault(ctx, vault.topology());
+		}
 		DoorTarget door = DoorLockService.resolveTarget(world, pos);
 		if(world.isClientSide)
 		{
@@ -225,6 +273,8 @@ public class LockItem extends LockingItem
 		}
 		ItemStack stack = ctx.getItemInHand();
 		ItemStack lockStack = this.lockStack(stack, player);
+		if (lockStack == null)
+			return InteractionResult.FAIL;
 		Transform tr = Transform.fromDirection(ctx.getClickedFace(), player.getDirection().getOpposite());
 		DoorLockService.Placement placement = DoorLockService.placeCuboid(world, new Cuboid6i(pos, pos1), lockStack, tr, player, LockOrigin.PLAYER);
 		if (placement.result() != DoorLockService.PlaceResult.PLACED)
@@ -250,6 +300,8 @@ public class LockItem extends LockingItem
 		BlockPos pos = ctx.getClickedPos();
 		ItemStack stack = ctx.getItemInHand();
 		ItemStack lockStack = this.lockStack(stack, player);
+		if (lockStack == null)
+			return InteractionResult.FAIL;
 		Transform tr = Transform.fromDirection(ctx.getClickedFace(), player.getDirection().getOpposite());
 		DoorLockService.Placement placement = DoorLockService.placeOnDoor(world, door, lockStack, tr, player, LockOrigin.PLAYER);
 		if (placement.result() != DoorLockService.PlaceResult.PLACED)
@@ -266,16 +318,61 @@ public class LockItem extends LockingItem
 		return InteractionResult.SUCCESS;
 	}
 
-	/** The single lock item a placement stores, with the held stack's key id and, for Awareness, its placer. */
+	/**
+	 * The single lock item a placement stores, normalized before any Lock is built from it: the held stack gets its
+	 * credential first (so the stored copy, the record and any key paired from the held stack agree), the copy gets the
+	 * tier's pin count, and an Awareness lock records its placer. Null when the held lock carries a malformed credential,
+	 * which is never replaced by a made-up one.
+	 */
+	@Nullable
 	private ItemStack lockStack(ItemStack stack, Player player)
 	{
-		// Settle the id on the held stack first, so the stored copy and any key paired from this stack agree.
-		LockingItem.getOrSetId(stack);
+		KeyCredentials.initializeLock(stack);
+		if (LockStacks.credentialOf(stack) == null)
+		{
+			player.displayClientMessage(Component.translatable(Locks.ID + ".status.malformed_lock"), true);
+			return null;
+		}
 		ItemStack lockStack = stack.copy();
 		lockStack.setCount(1);
+		LockStacks.prepare(lockStack);
 		if (EnchantmentPolicy.level(LocksEnchantments.AWARENESS, lockStack) > 0)
 			setOwner(lockStack, player.getUUID());
 		return lockStack;
+	}
+
+	/**
+	 * Places one lock over a whole Create vault, as the same transaction as any cuboid: everything is validated before the
+	 * record exists, and the held lock is consumed only once it does. The vault's validated size, up to the configured
+	 * vault limit, takes the place of 'Max Lockable Volume' for this one kind of target.
+	 */
+	private InteractionResult placeOnVault(UseOnContext ctx, VaultTopology vault)
+	{
+		Player player = ctx.getPlayer();
+		Level world = ctx.getLevel();
+		BlockPos pos = ctx.getClickedPos();
+		Component problem = CreateVaultLocks.placementProblem(world, vault);
+		if (problem != null)
+		{
+			player.displayClientMessage(problem, true);
+			return InteractionResult.FAIL;
+		}
+		ItemStack stack = ctx.getItemInHand();
+		ItemStack lockStack = this.lockStack(stack, player);
+		if (lockStack == null)
+			return InteractionResult.FAIL;
+		Transform tr = Transform.fromDirection(ctx.getClickedFace(), player.getDirection().getOpposite());
+		DoorLockService.Placement placement = DoorLockService.placeCuboid(world, vault.bounds(), lockStack, tr, player, LockOrigin.PLAYER, CreateVaultLocks.maxLockVolume(), true);
+		if (placement.result() != DoorLockService.PlaceResult.PLACED)
+		{
+			player.displayClientMessage(placement.message() != null ? placement.message() : Component.translatable(Locks.ID + ".status.vault.conflict"), true);
+			return InteractionResult.FAIL;
+		}
+		world.playSound(null, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
+		player.displayClientMessage(Component.translatable(Locks.ID + ".status.vault.whole_vault", vault.memberCount()), true);
+		if (!player.isCreative())
+			stack.shrink(1);
+		return InteractionResult.SUCCESS;
 	}
 
 	@Override

@@ -3,6 +3,7 @@ package melonslise.locks.common.service;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.ToIntFunction;
 
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
@@ -13,8 +14,10 @@ import it.unimi.dsi.fastutil.ints.IntSet;
  * unit-tested without a running game. {@link LockMutationService} gathers what actually happened to each record and
  * asks here what it means; the command layer only formats the answer.
  *
- * <p>A zero is an ordinary answer ("nothing needed to change", "no lock here"), never an error. Errors — bad
- * arguments, unloaded chunks, exceeded budgets, invalid records — are thrown before anything is mutated.
+ * <p>State-changing commands return how many distinct records are now in the requested state, counting records that
+ * already were: retrying a reset returns the same number, and "already locked" never looks like a failure. How many
+ * records actually changed (or were created) is reported in the feedback. A command with nothing to act on fails instead
+ * of inventing a count. Queries return plain counts, where 0 is an ordinary answer, never an error.
  */
 public final class LockMutationPolicy
 {
@@ -38,18 +41,32 @@ public final class LockMutationPolicy
 
 	private LockMutationPolicy() {}
 
+	/** Whether the record ended in the state the operation asked for. This is what the command's result counts. */
+	public static boolean reached(Operation op, Outcome outcome)
+	{
+		return op == Operation.UNLOCK ? !outcome.isLocked() : outcome.isLocked();
+	}
+
+	public static int matched(Operation op, Collection<Outcome> outcomes)
+	{
+		int total = 0;
+		for(Outcome outcome : outcomes)
+			if(reached(op, outcome))
+				++total;
+		return total;
+	}
+
 	/**
-	 * Whether one record counts toward the command's integer result.
+	 * Whether one record actually changed, for feedback.
 	 * <ul>
-	 * <li>{@code relock} (keep) counts records whose persistent state or door state changed: a lock that was open, or
-	 * a locked lock whose door stood open. An already-locked, already-closed record is a redundant no-op and counts 0,
-	 * even though its picking sessions were still invalidated.</li>
-	 * <li>{@code relock reroll} counts every record successfully reset, because the combination always changed —
-	 * except on a one-pin lock, which has a single valid permutation and still counts as a processed reset.</li>
-	 * <li>{@code unlock} counts records that were locked.</li>
+	 * <li>{@code relock} (keep): a lock that was open, or a locked lock whose door stood open. An already-locked,
+	 * already-closed record changed nothing, even though its picking sessions were still invalidated.</li>
+	 * <li>{@code relock reroll}: every record successfully reset, because the combination changed — except on a one-pin
+	 * lock, which has a single valid permutation and still counts as a processed reset.</li>
+	 * <li>{@code unlock}: records that were locked.</li>
 	 * </ul>
 	 */
-	public static boolean counts(Operation op, Outcome outcome)
+	public static boolean changed(Operation op, Outcome outcome)
 	{
 		return switch(op)
 		{
@@ -59,11 +76,11 @@ public final class LockMutationPolicy
 		};
 	}
 
-	public static int total(Operation op, Collection<Outcome> outcomes)
+	public static int changed(Operation op, Collection<Outcome> outcomes)
 	{
 		int total = 0;
 		for(Outcome outcome : outcomes)
-			if(counts(op, outcome))
+			if(changed(op, outcome))
 				++total;
 		return total;
 	}
@@ -85,30 +102,58 @@ public final class LockMutationPolicy
 
 	public enum Query
 	{
-		EXISTS,
+		/** Records that are locked. The default predicate. */
 		LOCKED,
+		/** Records that are unlocked. */
 		UNLOCKED,
+		/** Every record, whatever its state. */
+		PRESENT,
+		/** 1 when any record is there, else 0 (kept from 1.8.0). */
+		EXISTS,
+		/** Alias of {@link #PRESENT} (kept from 1.8.0). */
 		COUNT
 	}
 
-	/**
-	 * The integer answer to {@code /locks query}, given the lock state of every distinct record covering the position.
-	 * Absence is not an unlocked lock: {@code unlocked} needs at least one record and every one of them open.
-	 */
+	/** The integer answer to a query, given the lock state of every distinct record it covers. */
 	public static int query(Query query, Collection<Boolean> lockedStates)
 	{
+		int locked = 0;
+		for(Boolean state : lockedStates)
+			if(Boolean.TRUE.equals(state))
+				++locked;
 		return switch(query)
 		{
+			case LOCKED -> locked;
+			case UNLOCKED -> lockedStates.size() - locked;
+			case PRESENT, COUNT -> lockedStates.size();
 			case EXISTS -> lockedStates.isEmpty() ? 0 : 1;
-			case LOCKED -> lockedStates.contains(Boolean.TRUE) ? 1 : 0;
-			case UNLOCKED -> !lockedStates.isEmpty() && !lockedStates.contains(Boolean.TRUE) ? 1 : 0;
-			case COUNT -> lockedStates.size();
 		};
 	}
 
-	/** Whether {@code ensure} has to create a lock: only when no record covers the target at all. */
+	/** Whether {@code ensure} has to create a lock: only when no record touches the target at all. */
 	public static boolean ensureCreates(int coveringRecords)
 	{
 		return coveringRecords == 0;
+	}
+
+	public enum EnsureVerdict
+	{
+		/** Nothing protects the target: create exactly one lock of the requested type. */
+		CREATE,
+		/** Every record on the target is of the requested type: keep them, lock them again. */
+		REUSE,
+		/** A record of another type is there: report it, change nothing, never replace or "upgrade" it. */
+		CONFLICT
+	}
+
+	/** What {@code ensure} does, given the lock item of every record already on the target and the requested one. */
+	public static EnsureVerdict ensure(Collection<String> existingItems, String requestedItem)
+	{
+		if(existingItems.isEmpty())
+			return EnsureVerdict.CREATE;
+		for(String item : existingItems)
+			if(!Objects.equals(item, requestedItem))
+				return EnsureVerdict.CONFLICT;
+		return EnsureVerdict.REUSE;
 	}
 }

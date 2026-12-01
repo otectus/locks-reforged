@@ -82,10 +82,16 @@ public final class LockRegion
 			&& bb.z1 <= this.maxZ && (long) bb.z2 - 1L >= this.minZ;
 	}
 
-	/** A record that only partly overlaps the region. Area commands never touch these; preview reports them. */
+	/** A record that only partly overlaps the region: area commands act on it whole, after checking its whole footprint. */
 	public boolean straddles(Cuboid6i bb)
 	{
 		return this.intersects(bb) && !this.contains(bb);
+	}
+
+	/** The region as a {@link Cuboid6i}, whose upper corner is exclusive. Callers check world bounds first. */
+	public Cuboid6i toCuboid()
+	{
+		return new Cuboid6i(this.minX, this.minY, this.minZ, this.maxX + 1, this.maxY + 1, this.maxZ + 1);
 	}
 
 	public enum BudgetCheck

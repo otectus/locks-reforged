@@ -22,9 +22,14 @@ public final class LocksDataComponents
 {
 	public static final DeferredRegister.DataComponents COMPONENTS = DeferredRegister.createDataComponents(Registries.DATA_COMPONENT_TYPE, Locks.ID);
 
-	// Replaces "Id".
+	// Replaces "Id": the legacy 32-bit credential (Credential.Legacy). Kept for every lock and key paired before 1.8.2.
 	public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> LOCK_ID =
 		COMPONENTS.registerComponentType("lock_id", builder -> builder.persistent(Codec.INT).networkSynchronized(ByteBufCodecs.VAR_INT));
+
+	// The 128-bit credential (Credential.Modern) every lock created from 1.8.2 on gets; replaces the 1.20.1 "Credential"
+	// int array. A stack carries this or lock_id, never both.
+	public static final DeferredHolder<DataComponentType<?>, DataComponentType<UUID>> CREDENTIAL =
+		COMPONENTS.registerComponentType("credential", builder -> builder.persistent(UUIDUtil.CODEC).networkSynchronized(UUIDUtil.STREAM_CODEC));
 
 	// Replaces "Open".
 	public static final DeferredHolder<DataComponentType<?>, DataComponentType<Boolean>> OPEN =
@@ -46,6 +51,11 @@ public final class LocksDataComponents
 	// Replaces the "Items" list.
 	public static final DeferredHolder<DataComponentType<?>, DataComponentType<KeyRingContents>> KEY_RING_CONTENTS =
 		COMPONENTS.registerComponentType("key_ring_contents", builder -> builder.persistent(KeyRingContents.CODEC).networkSynchronized(KeyRingContents.STREAM_CODEC));
+
+	// Replaces "Quarantine": stored ring entries that are not usable contents (a nested ring, a blank, an unpaired key, an
+	// entry past the ring's size), set aside until the ring's owner opens it and gets them back. See KeyRingInventory.
+	public static final DeferredHolder<DataComponentType<?>, DataComponentType<KeyRingContents>> KEY_RING_QUARANTINE =
+		COMPONENTS.registerComponentType("key_ring_quarantine", builder -> builder.persistent(KeyRingContents.CODEC).networkSynchronized(KeyRingContents.STREAM_CODEC));
 
 	private LocksDataComponents() {}
 

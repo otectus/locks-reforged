@@ -1,0 +1,19 @@
+{
+	"required": false,
+	"package": "melonslise.locks.mixin.compat.create",
+	"plugin": "melonslise.locks.mixin.compat.create.CreateCompatMixinPlugin",
+	"compatibilityLevel": "JAVA_21",
+	"mixins":
+	[
+		"ConnectivityHandlerMixin",
+		"ContraptionMixin",
+		"ItemVaultBlockEntityMixin",
+		"ItemVaultBlockMixin",
+		"MechanicalCrafterBlockEntityMixin"
+	],
+	"injectors":
+	{
+		"defaultRequire": 1
+	},
+	"minVersion": "0.8"
+}

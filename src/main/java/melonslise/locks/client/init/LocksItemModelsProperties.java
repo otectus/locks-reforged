@@ -3,6 +3,7 @@ package melonslise.locks.client.init;
 import melonslise.locks.Locks;
 import melonslise.locks.common.init.LocksItems;
 import melonslise.locks.common.item.LockItem;
+import melonslise.locks.common.storage.KeyRingInventory;
 import net.minecraft.client.renderer.item.ClampedItemPropertyFunction;
 import net.minecraft.client.renderer.item.ItemProperties;
 import net.minecraft.resources.ResourceLocation;
@@ -24,6 +25,9 @@ public final class LocksItemModelsProperties
 			IItemHandler inv = stack.getCapability(Capabilities.ItemHandler.ITEM);
 			if(inv == null)
 				return 0f;
+			// Evaluated every frame the ring is drawn: one pass over the validated view, the same one the ring matches with.
+			if(inv instanceof KeyRingInventory ring)
+				return (float) ring.occupiedSlots() / ring.getSlots();
 			int keys = 0;
 			for(int a = 0; a < inv.getSlots(); ++a)
 				if(!inv.getStackInSlot(a).isEmpty())
