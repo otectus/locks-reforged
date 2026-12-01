@@ -7,6 +7,7 @@ import melonslise.locks.common.network.toclient.RemoveLockablePacket;
 import melonslise.locks.common.network.toclient.TryPinResultPacket;
 import melonslise.locks.common.network.toclient.UpdateLockableGeometryPacket;
 import melonslise.locks.common.network.toclient.UpdateLockablePacket;
+import melonslise.locks.common.network.toserver.OpenEquippedRingPacket;
 import melonslise.locks.common.network.toserver.TryPinPacket;
 import java.util.Optional;
 
@@ -21,7 +22,9 @@ public final class LocksNetwork
 	// the authoritative progress echoed back). Both acceptors are exact-match, so a mixed 1.7.4/1.7.5 connection
 	// is refused at the channel handshake instead of decoding bad state.
 	// Bumped to 5 for 1.8.1: lock records carry an optional door binding, and bound doors sync geometry changes.
-	private static final String PROTOCOL_VERSION = "5";
+	// Bumped to 6 for 1.8.2: locks synchronize a typed credential (legacy integer or 128-bit) and their removal policy,
+	// key ring screens open bound to an exact slot, and the client can ask to open its worn key ring.
+	private static final String PROTOCOL_VERSION = "6";
 	public static final SimpleChannel MAIN = NetworkRegistry.newSimpleChannel(new ResourceLocation(Locks.ID, "main"), () -> PROTOCOL_VERSION, PROTOCOL_VERSION::equals, PROTOCOL_VERSION::equals);
 
 	private LocksNetwork() {}
@@ -35,5 +38,6 @@ public final class LocksNetwork
 		MAIN.registerMessage(4, TryPinPacket.class, TryPinPacket::encode, TryPinPacket::decode, TryPinPacket::handle, Optional.of(NetworkDirection.PLAY_TO_SERVER));
 		MAIN.registerMessage(5, TryPinResultPacket.class, TryPinResultPacket::encode, TryPinResultPacket::decode, TryPinResultPacket::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
 		MAIN.registerMessage(6, UpdateLockableGeometryPacket.class, UpdateLockableGeometryPacket::encode, UpdateLockableGeometryPacket::decode, UpdateLockableGeometryPacket::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+		MAIN.registerMessage(7, OpenEquippedRingPacket.class, OpenEquippedRingPacket::encode, OpenEquippedRingPacket::decode, OpenEquippedRingPacket::handle, Optional.of(NetworkDirection.PLAY_TO_SERVER));
 	}
 }

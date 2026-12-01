@@ -94,6 +94,13 @@ public class Lockable extends Observable implements Observer
 	public final LockOrigin origin;
 	// Live picking-session generation, bumped by explicit administrative mutations. Never persisted.
 	public final LockRevision revision = new LockRevision();
+	// Persisted revision of this record's durable state (lock state, combination, geometry, removal policy). It only ever
+	// grows, so of two saved copies of one record the newer one is always recognisable. Not the session generation above.
+	public volatile long recordRevision;
+	// Whether a player may take this lock off with the sneak + empty-hand gesture (and carry it away with Carry On). An
+	// administrator can fix an arena lock in place with '/locks ensure ... removable false'; the global 'Allow Removing
+	// Locks' still applies on top. Picking and unlocking are unaffected.
+	public volatile boolean removable = true;
 
 	public int oldSwingTicks, swingTicks, maxSwingTicks;
 
@@ -138,7 +145,8 @@ public class Lockable extends Observable implements Observer
 		lock.addObserver(this);
 	}
 
-	public static final String KEY_BB = "Bb", KEY_LOCK = "Lock", KEY_TRANSFORM = "Transform", KEY_STACK = "Stack", KEY_ID = "Id", KEY_BINDING = "DoorBinding";
+	public static final String KEY_BB = "Bb", KEY_LOCK = "Lock", KEY_TRANSFORM = "Transform", KEY_STACK = "Stack", KEY_ID = "Id", KEY_BINDING = "DoorBinding",
+		KEY_REVISION = "Rev", KEY_REMOVABLE = "Removable";
 
 	public static Lockable fromNbt(CompoundTag nbt)
 	{
@@ -161,9 +169,16 @@ public class Lockable extends Observable implements Observer
 			}
 		}
 		// A binding keeps the stored bounds it was indexed under; they are its broad phase, written from it.
-		Lockable lkb = new Lockable(bb, null, Lock.fromNbt(nbt.getCompound(KEY_LOCK)), tr, ItemStack.of(nbt.getCompound(KEY_STACK)), nbt.getInt(KEY_ID), LockOrigin.fromNbt(nbt));
+		Lock lock = Lock.fromNbt(nbt.getCompound(KEY_LOCK));
+		ItemStack stack = ItemStack.of(nbt.getCompound(KEY_STACK));
+		int id = nbt.getInt(KEY_ID);
+		// The record's own credential is the authority; an item saved before it was initialized is brought in line.
+		LockStacks.reconcile(id, lock, stack);
+		Lockable lkb = new Lockable(bb, null, lock, tr, stack, id, LockOrigin.fromNbt(nbt));
 		lkb.binding = binding;
 		lkb.rawBinding = raw;
+		lkb.recordRevision = Math.max(0L, nbt.getLong(KEY_REVISION));
+		lkb.removable = !nbt.contains(KEY_REMOVABLE) || nbt.getBoolean(KEY_REMOVABLE);
 		return lkb;
 	}
 
@@ -176,6 +191,10 @@ public class Lockable extends Observable implements Observer
 		nbt.put(KEY_STACK, lkb.stack.serializeNBT());
 		nbt.putInt(KEY_ID, lkb.id);
 		LockOrigin.toNbt(nbt, lkb.origin);
+		if(lkb.recordRevision > 0L)
+			nbt.putLong(KEY_REVISION, lkb.recordRevision);
+		if(!lkb.removable)
+			nbt.putBoolean(KEY_REMOVABLE, false);
 		DoorBinding binding = lkb.binding;
 		if(binding != null)
 			nbt.put(KEY_BINDING, DoorBinding.toNbt(binding));
@@ -197,8 +216,10 @@ public class Lockable extends Observable implements Observer
 		ItemStack stack = buf.readItem();
 		int id = buf.readInt();
 		DoorBinding binding = buf.readBoolean() ? DoorBinding.fromBuf(buf) : null;
+		boolean removable = buf.readBoolean();
 		Lockable lkb = new Lockable(bb, null, lock, tr, stack, id, LockOrigin.LEGACY_UNKNOWN);
 		lkb.binding = binding;
+		lkb.removable = removable;
 		return lkb;
 	}
 
@@ -213,6 +234,7 @@ public class Lockable extends Observable implements Observer
 		buf.writeBoolean(binding != null);
 		if(binding != null)
 			DoorBinding.toBuf(buf, binding);
+		buf.writeBoolean(lkb.removable);
 	}
 
 	/**
@@ -258,6 +280,14 @@ public class Lockable extends Observable implements Observer
 		this.bb = binding != null ? binding.bounds() : bb;
 		this.rawBinding = null;
 		this.cachedState = null;
+		++this.recordRevision;
+	}
+
+	/** Whether this record's footprint reaches into more than one chunk column. */
+	public boolean spansChunks()
+	{
+		Cuboid6i box = this.bb;
+		return (box.x1 >> 4) != ((box.x2 - 1) >> 4) || (box.z1 >> 4) != ((box.z2 - 1) >> 4);
 	}
 
 	@Override
@@ -267,6 +297,7 @@ public class Lockable extends Observable implements Observer
 		// run: anything an observer reads or serializes while handling the change (the handler, another mod's
 		// listener) then sees one consistent snapshot instead of a locked lock on an open stack, or the reverse.
 		LockItem.setOpen(this.stack, !this.lock.locked);
+		++this.recordRevision;
 		this.setChanged();
 		this.notifyObservers();
 	}

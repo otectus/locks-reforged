@@ -1,6 +1,9 @@
 package melonslise.locks.common.util;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
+import java.util.TreeMap;
 import java.util.stream.Stream;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
@@ -34,6 +37,8 @@ import melonslise.locks.common.compat.door.DoorAdapter;
 import melonslise.locks.common.compat.door.DoorAdapterRegistry;
 import melonslise.locks.common.compat.door.DoorLockService;
 import melonslise.locks.common.compat.door.LockStateResult;
+import melonslise.locks.common.compat.create.CreateVaultLocks;
+import net.minecraft.world.item.ItemStack;
 import melonslise.locks.mixin.ChestHandlerAccessor;
 import melonslise.locks.mixin.ContainerHandlerAccessor;
 import net.minecraftforge.common.util.LazyOptional;
@@ -112,13 +117,44 @@ public final class LocksUtil
 		return new Vec3((bb.minX + bb.maxX + (bb.maxX - bb.minX) * dir.getX()) * 0.5d, (bb.minY + bb.maxY + (bb.maxY - bb.minY) * dir.getY()) * 0.5d, (bb.minZ + bb.maxZ + (bb.maxZ - bb.minZ) * dir.getZ()) * 0.5d);
 	}
 
+	/**
+	 * Every lock record that protects this block: its cuboid or door binding covers it, or, for a member of a Create
+	 * vault, it is attached anywhere on that vault (one shared inventory, so a lock on any member applies to all of them).
+	 * Never loads a chunk.
+	 */
 	public static Stream<Lockable> intersecting(Level world, BlockPos pos)
 	{
-		return world.getCapability(LocksCapabilities.LOCKABLE_HANDLER).lazyMap(cap ->
+		Stream<Lockable> direct = world.getCapability(LocksCapabilities.LOCKABLE_HANDLER).lazyMap(cap ->
 		{
 			Int2ObjectMap<Lockable> chunk = cap.getInChunk(pos);
 			return chunk != null ? chunk.values().stream().filter(lkb -> lkb.covers(pos)) : Stream.<Lockable>empty();
 		}).orElse(Stream.empty());
+		List<Lockable> vault = CreateVaultLocks.attachedAt(world, pos);
+		return vault.isEmpty() ? direct : Stream.concat(direct, vault.stream()).distinct();
+	}
+
+	/**
+	 * The records one click on {@code pos} is about, distinct and ordered by record id so every caller and both sides see
+	 * the same order: the ones protecting the block, every lock a garage or big door's own operation would touch, and
+	 * every lock attached to a Create vault the block belongs to.
+	 */
+	public static List<Lockable> interactionRecords(Level world, BlockPos pos, @Nullable Player player, ItemStack held)
+	{
+		TreeMap<Integer, Lockable> out = new TreeMap<>();
+		for(Lockable lkb : DoorLockService.locksForInteraction(world, pos, player, held))
+			out.putIfAbsent(lkb.id, lkb);
+		for(Lockable lkb : CreateVaultLocks.attachedAt(world, pos))
+			out.putIfAbsent(lkb.id, lkb);
+		return new ArrayList<>(out.values());
+	}
+
+	/** Whether any of these positions is locked (the automation rule: no player, so no Awareness exemption). */
+	public static boolean lockedAny(Level world, Iterable<BlockPos> positions)
+	{
+		for(BlockPos pos : positions)
+			if(locked(world, pos))
+				return true;
+		return false;
 	}
 
 	public static boolean locked(Level world, BlockPos pos)

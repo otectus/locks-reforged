@@ -45,6 +45,13 @@ import melonslise.locks.common.item.LockItem;
 import melonslise.locks.common.item.LockPickItem;
 import melonslise.locks.common.item.LockingItem;
 import melonslise.locks.common.capability.LocksSavedData;
+import melonslise.locks.common.capability.LockRecordStore;
+import melonslise.locks.common.capability.LockableStorage;
+import melonslise.locks.common.compat.create.CreateCraftingCommit;
+import melonslise.locks.common.compat.create.CreateVaultLocks;
+import melonslise.locks.common.key.KeyCredentials;
+import melonslise.locks.common.key.KeyUseDecision;
+import net.minecraft.nbt.CompoundTag;
 import melonslise.locks.common.util.Lock;
 import melonslise.locks.common.util.Lockable;
 import melonslise.locks.common.util.LocksThreadUtil;
@@ -120,6 +127,9 @@ public final class LocksForgeEvents
 {
 	public static final Component LOCKED_MESSAGE = Component.translatable(Locks.ID + ".status.locked");
 	public static final Component KEY_BLANK_PAIRING_MESSAGE = Component.translatable(Locks.ID + ".status.key_blank_pairing");
+	public static final Component FIXED_LOCK_MESSAGE = Component.translatable(Locks.ID + ".status.fixed_lock");
+	// The common wrench tag, which Create's wrench and other mods' wrenches are in.
+	private static final net.minecraft.tags.TagKey<net.minecraft.world.item.Item> WRENCHES = net.minecraft.tags.ItemTags.create(new ResourceLocation("forge", "tools/wrench"));
 
 	private LocksForgeEvents() {}
 
@@ -397,6 +407,15 @@ public final class LocksForgeEvents
 		DoorBindingReconciler.tick(e.getServer());
 		// Nothing should ever be left here between ticks; this only guards against a scope abandoned by a crash.
 		DoorOperationContext.clearThread();
+		CreateCraftingCommit.clearThread();
+		melonslise.locks.common.compat.create.CreateVaultLocks.clearThread();
+		for(ServerLevel level : e.getServer().getAllLevels())
+			level.getCapability(LocksCapabilities.LOCKABLE_HANDLER).ifPresent(handler ->
+			{
+				LockRecordStore store = handler.store();
+				if(store != null)
+					store.drainSaved();
+			});
 	}
 
 	// Generated locks queued on a chunk that is still being generated live only in memory until that chunk is promoted
@@ -407,6 +426,20 @@ public final class LocksForgeEvents
 	@SubscribeEvent
 	public static void onChunkDataSave(ChunkDataEvent.Save e)
 	{
+		// A chunk written to disk tells the record authority which deleted records it no longer holds a copy of. May run
+		// on a worker thread: only the saved NBT is read here, and the store queues the result for the main thread.
+		if(e.getChunk() instanceof LevelChunk saved && e.getLevel() instanceof ServerLevel level)
+		{
+			ILockableHandler handler = level.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
+			LockRecordStore store = handler == null ? null : handler.store();
+			if(store != null && store.tombstoneCount() > 0)
+			{
+				CompoundTag caps = e.getData().getCompound("ForgeCaps");
+				ListTag records = caps.contains(LockableStorage.ID.toString(), Tag.TAG_LIST) ? caps.getList(LockableStorage.ID.toString(), Tag.TAG_COMPOUND) : null;
+				store.reportSaved(saved.getPos().toLong(), LockRecordStore.idsIn(records));
+			}
+			return;
+		}
 		if(!(e.getChunk() instanceof ProtoChunk proto) || proto instanceof ImposterProtoChunk)
 			return;
 		List<Lockable> pending = ((ILockableProvider) proto).getLockables();
@@ -501,9 +534,9 @@ public final class LocksForgeEvents
 		Int2ObjectMap<Lockable> chunkLockables = handler.getInChunk(pos);
 		if(chunkLockables == null)
 			return;
-		// Binding-aware: the locks protecting this block, plus, for a garage or big door, every lock the click's native
-		// operation would touch, so any panel of a locked door finds the door's lock.
-		List<Lockable> intersect = new ArrayList<>(DoorLockService.locksForInteraction(world, pos, player, e.getItemStack()));
+		// Every record this click is about, distinct and in record-id order: the ones protecting the block, every lock a
+		// garage or big door's own operation would touch, and every lock on any member of a Create vault.
+		List<Lockable> intersect = LocksUtil.interactionRecords(world, pos, player, e.getItemStack());
 		// Self-heal a chunk-storage <-> world-index divergence before acting on a lock (server only, and only when
 		// a lockable is actually here). Door-blocking reads the per-chunk storage, but rendering and the pick
 		// minigame read the world index / client mirror. registerChunkStorage is idempotent and sends no packets;
@@ -519,8 +552,7 @@ public final class LocksForgeEvents
 			if(st != null)
 			{
 				handler.registerChunkStorage(lockChunk, st, false);
-				intersect.clear();
-				intersect.addAll(DoorLockService.locksForInteraction(world, pos, player, e.getItemStack()));
+				intersect = LocksUtil.interactionRecords(world, pos, player, e.getItemStack());
 			}
 		}
 		if(intersect.isEmpty())
@@ -547,12 +579,32 @@ public final class LocksForgeEvents
 		// PlayerInteractEvent.RightClickBlock fires once per hand. We process only MAIN_HAND
 		// and deny block interaction on OFFHAND to prevent double-firing. This is correct even
 		// with shields or other offhand items — Forge fires the main-hand event independently.
+		// Credentials are main-hand only: an offhand key does nothing here.
 		if(e.getHand() != InteractionHand.MAIN_HAND)
 		{
 			e.setUseBlock(Event.Result.DENY);
 			return;
 		}
 		ItemStack stack = e.getItemStack();
+		KeyCredentials.Kind kind = KeyCredentials.classify(stack);
+		Vec3 clickedAt = e.getHitVec().getLocation();
+
+		// 1. A held credential (the Master Key, a key, a key ring) acts on exactly the records it opens: all of them
+		// unlock if any of them is locked, otherwise all of them lock. Records it does not open are left alone.
+		KeyUseDecision.Actor held = heldActor(kind, stack);
+		if(held != null)
+		{
+			KeyUseDecision.Outcome outcome = KeyUseDecision.decide(facts(intersect), held);
+			if(outcome.acts())
+			{
+				e.setUseBlock(Event.Result.DENY);
+				e.setUseItem(Event.Result.DENY);
+				applyKeyUse(world, pos, player, intersect, outcome);
+				consumeClick(e, player);
+				return;
+			}
+		}
+
 		Lockable locked = null;
 		for(Lockable lkb : intersect)
 			if(lkb.lock.isLocked()) { locked = lkb; break; }
@@ -571,9 +623,9 @@ public final class LocksForgeEvents
 				LocksNetwork.MAIN.send(PacketDistributor.PLAYER.with(() -> sp), new AddLockableToChunkPacket(lkb, syncChunk));
 			}
 
-			if(LocksTagHelper.isLockPick(stack))
+			if(kind == KeyCredentials.Kind.LOCK_PICK)
 			{
-				// Lock pick: open lock picking minigame (or auto-pick if enchanted)
+				// Lock pick: open lock picking minigame (or auto-pick if enchanted) on the first locked record.
 				if(!LockPickItem.canPick(stack, lkb))
 				{
 					if(world.isClientSide)
@@ -592,69 +644,6 @@ public final class LocksForgeEvents
 					else if(!world.isClientSide)
 					{
 						openPicking(player, lkb, LockPickingMode.ITEM_BACKED);
-					}
-				}
-			}
-			else if(stack.getItem() == LocksItems.MASTER_KEY.get())
-			{
-				// Master key: toggle all lockables at position
-				world.playSound(player, pos, LocksSoundEvents.LOCK_OPEN.get(), SoundSource.BLOCKS, 1f, 1f);
-				if(!world.isClientSide)
-					for(Lockable l : intersect)
-					{
-						boolean wasLocked = l.lock.isLocked();
-						toggle(world, l, player);
-						if(wasLocked)
-							LocksUtil.resolveLootTables(world, l, player);
-					}
-			}
-			else if(LocksTagHelper.isKey(stack) && LockingItem.getOrSetId(stack) == lkb.lock.id)
-			{
-				// Key with matching ID: toggle matching lockables
-				int id = LockingItem.getOrSetId(stack);
-				world.playSound(player, pos, LocksSoundEvents.LOCK_OPEN.get(), SoundSource.BLOCKS, 1f, 1f);
-				if(!world.isClientSide)
-					for(Lockable l : intersect)
-						if(l.lock.id == id)
-						{
-							boolean wasLocked = l.lock.isLocked();
-							toggle(world, l, player);
-							if(wasLocked)
-								LocksUtil.resolveLootTables(world, l, player);
-						}
-			}
-			else if(stack.getItem() == LocksItems.KEY_RING.get() && KeyRingItem.containsId(stack, lkb.lock.id))
-			{
-				// Key ring with matching key: find first matching key and toggle
-				IItemHandler inv = stack.getCapability(ForgeCapabilities.ITEM_HANDLER).orElse(null);
-				if(inv == null) return;
-				for(int a = 0; a < inv.getSlots(); ++a)
-				{
-					// readId, not getOrSetId: an empty slot would otherwise get a random id written into
-					// ItemStack.EMPTY, whose tag is a shared singleton.
-					OptionalInt slotId = LockingItem.readId(inv.getStackInSlot(a));
-					if(slotId.isEmpty())
-						continue;
-					int id = slotId.getAsInt();
-					boolean matched = false;
-					for(Lockable l : intersect)
-					{
-						if(l.lock.id == id)
-						{
-							matched = true;
-							if(!world.isClientSide)
-							{
-								boolean wasLocked = l.lock.isLocked();
-								toggle(world, l, player);
-								if(wasLocked)
-									LocksUtil.resolveLootTables(world, l, player);
-							}
-						}
-					}
-					if(matched)
-					{
-						world.playSound(player, pos, LocksSoundEvents.LOCK_OPEN.get(), SoundSource.BLOCKS, 1f, 1f);
-						break;
 					}
 				}
 			}
@@ -711,41 +700,10 @@ public final class LocksForgeEvents
 				}
 				if (!awarenessHandled)
 				{
-					// Check curio slots for a key ring with matching key
-					ItemStack curioRing = CuriosHelper.findMatchingKeyRing(player, lkb.lock.id);
-					if (!curioRing.isEmpty())
+					// A worn (Curios) key ring acts only on a lock model the player is deliberately looking at.
+					if (wornRingUse(world, pos, player, intersect, clickedAt))
 					{
-						IItemHandler curioInv = curioRing.getCapability(ForgeCapabilities.ITEM_HANDLER).orElse(null);
-						if (curioInv == null) return;
-						for (int a = 0; a < curioInv.getSlots(); ++a)
-						{
-							// readId, not getOrSetId: an empty slot would otherwise get a random id written into
-							// ItemStack.EMPTY, whose tag is a shared singleton.
-							OptionalInt slotId = LockingItem.readId(curioInv.getStackInSlot(a));
-							if(slotId.isEmpty())
-								continue;
-							int id = slotId.getAsInt();
-							boolean matched = false;
-							for (Lockable l : intersect)
-							{
-								if (l.lock.id == id)
-								{
-									matched = true;
-									if (!world.isClientSide)
-									{
-										boolean wasLocked = l.lock.isLocked();
-										toggle(world, l, player);
-										if (wasLocked)
-											LocksUtil.resolveLootTables(world, l, player);
-									}
-								}
-							}
-							if (matched)
-							{
-								world.playSound(player, pos, LocksSoundEvents.LOCK_OPEN.get(), SoundSource.BLOCKS, 1f, 1f);
-								break;
-							}
-						}
+						// handled
 					}
 					else if(stack.isEmpty() && LocksServerConfig.ALLOW_ITEMLESS_LOCK_PICKING.get())
 					{
@@ -769,7 +727,7 @@ public final class LocksForgeEvents
 						lkb.swing(20);
 						// Optional theft punishment: shock the player for interacting with a locked block without a key (off by default)
 						ShockingHelper.tryShock(player, lkb.stack, Vec3.atCenterOf(pos), ShockingHelper.Trigger.UNAUTHORIZED_INTERACTION);
-						boolean keyBlank = stack.getItem() == LocksItems.KEY_BLANK.get();
+						boolean keyBlank = kind == KeyCredentials.Kind.KEY_BLANK;
 						if(EnchantmentPolicy.level(LocksEnchantments.SILENT, lkb.stack) == 0)
 						{
 							world.playSound(player, pos, LocksSoundEvents.LOCK_RATTLE.get(), SoundSource.BLOCKS, 1f, 1f);
@@ -800,155 +758,139 @@ public final class LocksForgeEvents
 				return;
 			}
 
-			player.swing(InteractionHand.MAIN_HAND);
-			e.setCancellationResult(InteractionResult.SUCCESS);
-			e.setCanceled(true);
+			consumeClick(e, player);
 			return;
 		}
-		else
+
+		// Every lock here is open.
+		// No Awareness re-lock branch here on purpose. An owner's plain click already passes through
+		// to the block, and sneaking with an empty hand belongs to lock removal below — claiming it
+		// here is what made an owner's own lock impossible to take off. Re-lock by picking the lock
+		// up and placing it again; a placed lock is locked.
+		boolean removalGesture = PassiveLockPolicy.isRemovalGesture(
+			LocksServerConfig.ALLOW_REMOVING_LOCKS.get(), player.isShiftKeyDown(), stack.isEmpty());
+		// A worn ring relocks only a lock model the player is looking at, so it never relocks a chest as its owner
+		// opens it, and it stands aside for the lock-removal gesture instead of swallowing it.
+		if(!removalGesture && wornRingUse(world, pos, player, intersect, clickedAt))
 		{
-			// All lockables at this position are unlocked — handle re-locking
-			boolean relocked = false;
-			// Passive credentials stand aside for the lock-removal gesture below instead of swallowing it.
-			boolean removalGesture = PassiveLockPolicy.isRemovalGesture(
-				LocksServerConfig.ALLOW_REMOVING_LOCKS.get(), player.isShiftKeyDown(), stack.isEmpty());
-
-			if(stack.getItem() == LocksItems.MASTER_KEY.get())
-			{
-				e.setUseBlock(Event.Result.DENY);
-				e.setUseItem(Event.Result.DENY);
-				relockSound(world, pos, player, intersect);
-				if(!world.isClientSide)
-					relockAll(world, pos, player, intersect, l -> true);
-				relocked = true;
-			}
-			else if(LocksTagHelper.isKey(stack))
-			{
-				int id = LockingItem.getOrSetId(stack);
-				boolean hasMatch = false;
-				for(Lockable l : intersect)
-					if(l.lock.id == id) { hasMatch = true; break; }
-				if(hasMatch)
-				{
-					e.setUseBlock(Event.Result.DENY);
-					e.setUseItem(Event.Result.DENY);
-					relockSound(world, pos, player, intersect);
-					if(!world.isClientSide)
-						relockAll(world, pos, player, intersect, l -> l.lock.id == id);
-					relocked = true;
-				}
-			}
-			else if(stack.getItem() == LocksItems.KEY_RING.get())
-			{
-				IItemHandler inv = stack.getCapability(ForgeCapabilities.ITEM_HANDLER).orElse(null);
-				if(inv != null)
-				{
-					for(int a = 0; a < inv.getSlots(); ++a)
-					{
-						// readId, not getOrSetId: an empty slot would otherwise get a random id written into
-					// ItemStack.EMPTY, whose tag is a shared singleton.
-					OptionalInt slotId = LockingItem.readId(inv.getStackInSlot(a));
-					if(slotId.isEmpty())
-						continue;
-					int id = slotId.getAsInt();
-						boolean matched = false;
-						for(Lockable l : intersect)
-							if(l.lock.id == id)
-								matched = true;
-						if(matched)
-						{
-							e.setUseBlock(Event.Result.DENY);
-							e.setUseItem(Event.Result.DENY);
-							relockSound(world, pos, player, intersect);
-							if(!world.isClientSide)
-								relockAll(world, pos, player, intersect, l -> l.lock.id == id);
-							relocked = true;
-							break;
-						}
-					}
-				}
-			}
-
-			// No Awareness re-lock branch here on purpose. An owner's plain click already passes through
-			// to the block, and sneaking with an empty hand belongs to lock removal below — claiming it
-			// here is what made an owner's own lock impossible to take off. Re-lock by picking the lock
-			// up and placing it again; a placed lock is locked.
-
-			if(!relocked && !removalGesture)
-			{
-				for(Lockable candidate : intersect)
-				{
-					ItemStack curioRing = CuriosHelper.findMatchingKeyRing(player, candidate.lock.id);
-					if(!curioRing.isEmpty())
-					{
-						IItemHandler curioInv = curioRing.getCapability(ForgeCapabilities.ITEM_HANDLER).orElse(null);
-						if(curioInv != null)
-						{
-							for(int a = 0; a < curioInv.getSlots(); ++a)
-							{
-								// readId, not getOrSetId: an empty slot would otherwise get a random id written into
-							// ItemStack.EMPTY, whose tag is a shared singleton.
-							OptionalInt slotId = LockingItem.readId(curioInv.getStackInSlot(a));
-							if(slotId.isEmpty())
-								continue;
-							int id = slotId.getAsInt();
-								boolean matched = false;
-								for(Lockable l : intersect)
-									if(l.lock.id == id)
-										matched = true;
-								if(matched)
-								{
-									e.setUseBlock(Event.Result.DENY);
-									e.setUseItem(Event.Result.DENY);
-									relockSound(world, pos, player, intersect);
-									if(!world.isClientSide)
-										relockAll(world, pos, player, intersect, l -> l.lock.id == id);
-									relocked = true;
-									break;
-								}
-							}
-						}
-						if(relocked) break;
-					}
-				}
-			}
-
-			if(relocked)
-			{
-				player.swing(InteractionHand.MAIN_HAND);
-				e.setCancellationResult(InteractionResult.SUCCESS);
-				e.setCanceled(true);
-				return;
-			}
+			e.setUseBlock(Event.Result.DENY);
+			e.setUseItem(Event.Result.DENY);
+			consumeClick(e, player);
+			return;
 		}
 		if(LocksServerConfig.ALLOW_REMOVING_LOCKS.get() && player.isShiftKeyDown() && stack.isEmpty())
 		{
 			List<Lockable> match = new ArrayList<>(4);
+			boolean anyFixed = false;
 			for(Lockable lkb : intersect)
 				if(!lkb.lock.isLocked())
-					match.add(lkb);
-			if(match.isEmpty())
+				{
+					if(lkb.removable)
+						match.add(lkb);
+					else
+						anyFixed = true;
+				}
+			if(match.isEmpty() && !anyFixed)
 				return;
 			e.setUseBlock(Event.Result.DENY);
-			world.playSound(player, pos, SoundEvents.ITEM_BREAK, SoundSource.BLOCKS, 0.8f, 0.8f + world.random.nextFloat() * 0.4f);
 			player.swing(InteractionHand.MAIN_HAND);
+			if(match.isEmpty())
+			{
+				// A fixed lock (an arena fixture): it can be picked and unlocked like any other, but not taken off.
+				if(world.isClientSide)
+					player.displayClientMessage(FIXED_LOCK_MESSAGE, true);
+				return;
+			}
+			world.playSound(player, pos, SoundEvents.ITEM_BREAK, SoundSource.BLOCKS, 0.8f, 0.8f + world.random.nextFloat() * 0.4f);
 			if(!world.isClientSide)
 				for(Lockable lkb : match)
 				{
-					world.addFreshEntity(new ItemEntity(world, pos.getX() + 0.5d, pos.getY() + 0.5d, pos.getZ() + 0.5d, lkb.stack));
+					world.addFreshEntity(new ItemEntity(world, pos.getX() + 0.5d, pos.getY() + 0.5d, pos.getZ() + 0.5d, lkb.stack.copy()));
 					handler.remove(lkb.id);
 				}
 		}
 	}
 
-	// Toggles one record for a player. Locking closes the door first and, when that fails, leaves the lock open and tells
-	// the player why; unlocking always succeeds.
-	private static void toggle(Level world, Lockable lkb, Player player)
+	// The credentials a held item presents: the Master Key's explicit universal authority, an ordinary key's credential,
+	// or a held key ring's validated keys. Null for anything else, including an unpaired or malformed key.
+	@javax.annotation.Nullable
+	private static KeyUseDecision.Actor heldActor(KeyCredentials.Kind kind, ItemStack stack)
 	{
-		if(lkb.lock.isLocked())
-			LocksUtil.setLocked(world, lkb, false, player);
+		return switch(kind)
+		{
+			case MASTER_KEY -> KeyUseDecision.Actor.master();
+			case KEY -> KeyCredentials.keyCredential(stack).map(c -> KeyUseDecision.Actor.of(List.of(c))).orElse(null);
+			case KEY_RING ->
+			{
+				var creds = KeyCredentials.ringCredentials(stack);
+				yield creds.isEmpty() ? null : KeyUseDecision.Actor.of(creds);
+			}
+			default -> null;
+		};
+	}
+
+	private static List<KeyUseDecision.RecordFact> facts(List<Lockable> records)
+	{
+		List<KeyUseDecision.RecordFact> out = new ArrayList<>(records.size());
+		for(Lockable lkb : records)
+			out.add(new KeyUseDecision.RecordFact(lkb.id, lkb.lock.isLocked(), lkb.lock.credential));
+		return out;
+	}
+
+	// A worn Curios key ring: acts, like a held credential, on the records whose lock model the player is aiming at and
+	// that one of the worn rings opens. Returns whether it acted.
+	private static boolean wornRingUse(Level world, BlockPos pos, Player player, List<Lockable> intersect, Vec3 clickedAt)
+	{
+		java.util.Set<melonslise.locks.common.key.Credential> worn = CuriosHelper.wornCredentials(player);
+		if(worn.isEmpty())
+			return false;
+		List<Lockable> aimed = new ArrayList<>(2);
+		for(Lockable lkb : intersect)
+			if(worn.contains(lkb.lock.credential) && CuriosHelper.isAimingAt(player, lkb, clickedAt))
+				aimed.add(lkb);
+		if(aimed.isEmpty())
+			return false;
+		KeyUseDecision.Outcome outcome = KeyUseDecision.decide(facts(aimed), KeyUseDecision.Actor.of(worn));
+		if(!outcome.acts())
+			return false;
+		applyKeyUse(world, pos, player, aimed, outcome);
+		return true;
+	}
+
+	// Applies one key decision: every authorized record is set to the decided state, explicitly, never toggled one by
+	// one. One sound per gesture. Unlocking resolves loot tables on the records that actually opened; locking closes doors
+	// first and leaves a lock open (with a message) when its door cannot close.
+	private static void applyKeyUse(Level world, BlockPos pos, Player player, List<Lockable> records, KeyUseDecision.Outcome outcome)
+	{
+		List<Lockable> targets = new ArrayList<>(outcome.authorized().size());
+		for(Lockable lkb : records)
+			if(outcome.authorized().contains(lkb.id) && !targets.contains(lkb))
+				targets.add(lkb);
+		if(outcome.unlock())
+		{
+			world.playSound(player, pos, LocksSoundEvents.LOCK_OPEN.get(), SoundSource.BLOCKS, 1f, 1f);
+			if(!world.isClientSide)
+				for(Lockable l : targets)
+				{
+					boolean wasLocked = l.lock.isLocked();
+					LocksUtil.setLocked(world, l, false, player);
+					if(wasLocked)
+						LocksUtil.resolveLootTables(world, l, player);
+				}
+		}
 		else
-			relock(world, lkb, player);
+		{
+			relockSound(world, pos, player, targets);
+			if(!world.isClientSide)
+				relockAll(world, pos, player, targets);
+		}
+	}
+
+	private static void consumeClick(PlayerInteractEvent.RightClickBlock e, Player player)
+	{
+		player.swing(InteractionHand.MAIN_HAND);
+		e.setCancellationResult(InteractionResult.SUCCESS);
+		e.setCanceled(true);
 	}
 
 	private static boolean relock(Level world, Lockable lkb, Player player)
@@ -962,21 +904,20 @@ public final class LocksForgeEvents
 
 	// The close sound of a relock. A bound door (a garage, a big door) can refuse to close, so it gets no optimistic
 	// sound on the client: the server plays it for everyone once the door is verified closed (relockAll).
-	private static void relockSound(Level world, BlockPos pos, Player player, List<Lockable> intersect)
+	private static void relockSound(Level world, BlockPos pos, Player player, List<Lockable> targets)
 	{
-		if(intersect.stream().noneMatch(l -> l.binding != null))
+		if(targets.stream().noneMatch(l -> l.binding != null))
 			world.playSound(player, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
 	}
 
-	private static void relockAll(Level world, BlockPos pos, Player player, List<Lockable> intersect, java.util.function.Predicate<Lockable> which)
+	private static void relockAll(Level world, BlockPos pos, Player player, List<Lockable> targets)
 	{
 		boolean anyBound = false, anyRelocked = false;
-		for(Lockable l : intersect)
-			if(which.test(l))
-			{
-				anyBound |= l.binding != null;
-				anyRelocked |= relock(world, l, player);
-			}
+		for(Lockable l : targets)
+		{
+			anyBound |= l.binding != null;
+			anyRelocked |= relock(world, l, player);
+		}
 		if(anyBound && anyRelocked)
 			world.playSound(null, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
 	}
@@ -1013,28 +954,6 @@ public final class LocksForgeEvents
 					return;
 				}
 		}
-	}
-
-	@SubscribeEvent
-	public static void onEmptyHandRightClick(PlayerInteractEvent.RightClickItem e)
-	{
-		if (e.getHand() != InteractionHand.MAIN_HAND)
-			return;
-		Player player = e.getEntity();
-		if (!player.getItemInHand(InteractionHand.MAIN_HAND).isEmpty())
-			return;
-		if (!player.isShiftKeyDown())
-			return;
-		if (player.level().isClientSide)
-			return;
-		ItemStack curioRing = CuriosHelper.findAnyKeyRing(player);
-		if (curioRing.isEmpty())
-			return;
-		NetworkHooks.openScreen((ServerPlayer) player,
-			new KeyRingContainer.Provider(curioRing),
-			new KeyRingContainer.CurioWriter());
-		e.setCanceled(true);
-		e.setCancellationResult(InteractionResult.SUCCESS);
 	}
 
 	@SubscribeEvent
@@ -1081,6 +1000,15 @@ public final class LocksForgeEvents
 		// carrying this locked block, let it through instead of vetoing the pickup as an illegal break.
 		if(CarryOnCompat.isAuthorizedPickup(e.getPos()))
 			return;
+		// Dismantling a Create vault member with a wrench (Create posts this event for it) rebuilds the vault: refused while
+		// any lock, locked or not, is attached to it. Breaking it outright follows the normal protection rules below.
+		Player breaker = e.getPlayer();
+		if(breaker != null && breaker.getMainHandItem().is(WRENCHES) && e.getLevel() instanceof Level breakLevel
+			&& CreateVaultLocks.refuseStructureChange(breakLevel, e.getPos(), breaker))
+		{
+			e.setCanceled(true);
+			return;
+		}
 		if(canBreakLockable(e.getPlayer(), e.getPos()))
 			return;
 		e.setCanceled(true);

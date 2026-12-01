@@ -110,14 +110,16 @@ public class StructureTemplateMixin
 			BlockPos pos1 = LocksUtil.transform(lkb.bb.x1, lkb.bb.y1, lkb.bb.z1, settings);
 			BlockPos pos2 = LocksUtil.transform(lkb.bb.x2, lkb.bb.y2, lkb.bb.z2, settings);
 			Cuboid6i bb = new Cuboid6i(pos1.getX() + start.getX(), pos1.getY() + start.getY(), pos1.getZ() + start.getZ(), pos2.getX() + start.getX(), pos2.getY() + start.getY(), pos2.getZ() + start.getZ());
-			ItemStack stack = LocksConfig.RANDOMIZE_LOADED_LOCKS.get() ? LocksConfig.getRandomLock(rng) : lkb.stack;
+			// Every placement gets its own item stack as well as its own Lock. Lock state changes write the stack's Open
+			// flag, so placements sharing the template's stack would still share mutable item data.
+			ItemStack stack = LocksConfig.RANDOMIZE_LOADED_LOCKS.get() ? LocksConfig.getRandomLock(rng) : lkb.stack.copy();
 			// Never hand out the template's own Lock: reusing it would give every placement of this structure —
 			// and the world lock the template was captured from — one shared object and one shared combination.
 			// With randomization off the credential is preserved (existing keys keep working), but the pin order
-			// is drawn fresh for each placement.
+			// is drawn fresh for each placement. Randomized placements are new, independent locks with new credentials.
 			Lock lock = LocksConfig.RANDOMIZE_LOADED_LOCKS.get()
 				? Lock.from(stack)
-				: Lock.generate(lkb.lock.id, lkb.lock.getLength(), lkb.lock.isLocked(), ThreadLocalRandom.current());
+				: Lock.generate(lkb.lock.credential, lkb.lock.getLength(), lkb.lock.isLocked(), ThreadLocalRandom.current());
 			Transform tr = Transform.fromDirectionAndFace(settings.getRotation().rotate(settings.getMirror().getRotation(lkb.tr.dir).rotate(lkb.tr.dir)), lkb.tr.face, Direction.NORTH);
 			// The binding's anchor, controls and members move with the blocks: mirrored, rotated about the pivot, offset.
 			DoorBinding binding = lkb.binding == null ? null : DoorTemplates.place(lkb.binding, settings, start);

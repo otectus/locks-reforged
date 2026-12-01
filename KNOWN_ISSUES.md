@@ -4,6 +4,93 @@
 
 1. **Refmap warning in dev**: The mixin refmap (`locks.refmap.json`) shows "could not be read" in the dev environment. This is a known MixinGradle/ForgeGradle cosmetic issue — dev uses official (Mojang) names which match source annotations directly, so no remapping is needed. The refmap IS correctly included in the production JAR. No fix required.
 
+## Create Vaults, Datapack Commands and Key System (new in 1.8.2)
+
+Code: credentials and key decisions in `common/key/`, ring storage in `common/capability/KeyRingInventory` + `RingLayout`,
+the record authority in `common/capability/LockRecordStore` + `RecordAuthority`, commands in `common/command/LocksCommands`
+with `common/service/LockMutationService`, operation-time guards in `common/service/GuardedItemHandler`, and the Create
+adapter in `common/compat/create/` with its hooks in `mixin/compat/create/` (`locks_create.mixins.json`, gated by
+`CreateCompatMixinPlugin`). References: `docs/commands.md`, `docs/create-compatibility.md`, `docs/key-system.md`.
+
+| Component | Verified against | Support |
+|---|---|---|
+| Create | 6.0.8 (`6fbb910c...d9b0`), 0.5.1.j (`a18763be...f932`) | Item vaults, mechanical-crafter key pairing, contraption refusal. Accepted: 6.0.x and 0.5.1.x; anything else reported, no vault locks. |
+
+**Verified (runtime):**
+- Dev dedicated server (`runServer`, scratch world, RCON + `/locksdev` fake players), 2026-11-01:
+  - `ensure` on a single chest (fixed) and a double chest; repeated `ensure` keeps the record (`0 needed relocking`);
+    `ensure` with another tier refused as a conflict; `query` default/`present`/`unlocked`/`exists` counts; `unlock` and
+    repeated `relock` return 1 with `1`/`0 changed`; `relock` with no lock fails (`store success` 0); `query` with no lock
+    returns 0 (`store success` 1); `area preview`/`relock`/`query` count three records including one reaching outside the
+    region; `info` on either half of a double chest.
+  - A chest handler fetched while unlocked (`/locksdev handler grab`) inserted 5, then inserted and extracted 0 once
+    locked; a hopper above a locked chest kept its items.
+  - A held key ring unlocked and relocked a chest; the ring refused a blank, a key ring, the Master Key, a diamond and an
+    unpaired key through its item handler; a key opened a double chest from the other half; sneak + empty hand did not
+    remove a fixed lock and removed a removable one with exactly one dropped item.
+  - Cross-chunk double chest far from spawn with one half's chunk unloaded: `relock` and `query` refused with an
+    availability error; `info` still listed the record. A key relock from the loaded half was kept when the other chunk
+    loaded.
+  - Restart test: a chunk copy forced to an older revision and the opposite state (`/locksdev stale`) was saved, the
+    server restarted with only that chunk loaded, and the record stayed locked at its newer revision, with the
+    disagreement logged.
+  - Removing a two-chunk lock created a tombstone waiting for two chunk saves, cleared as soon as both were saved.
+  - Example datapack: `/function arena:start` relocked an open chest before refilling it; another cycle replaced the
+    rewards without accumulating and left one boss; one pending schedule; `/reload` spawned nothing; `schedule function`
+    relocked; a repeating command block ran `locks query`; with the chest gone the cycle stopped with `#failed 1`; after
+    the chest was re-placed the cycle created a new fixed lock.
+- Production jar on a Forge 47.2.0 dedicated server, RCON only, with Create 6.0.8 and separately with Create 0.5.1.j:
+  all five Create hooks applied; `inspect create`; whole-vault `info` and `ensure` from any block (2x2x4 along X; 3x3x6
+  along Z, fixed); hopper and chute insertion and hopper extraction refused while locked, resumed immediately on unlock,
+  refused again after relocking (the chute holding its cached handler); a full vault layer against a locked vault formed a
+  separate vault while the same layer merged with an unlocked one; bearing assembly refused (Locks' message on the
+  bearing) for a vault carrying an unlocked lock and for a locked chest, a vault without a lock assembled; lock,
+  protection and membership unchanged after a restart. Without Create: clean startup, commands work.
+
+### 1.8.2 Manual QA Script (NOT YET RUN — needs player clients or setups not built here)
+
+Crafting and keys (dedicated server, two players):
+- [ ] Every built-in tier: craft blank → pair → place → unlock → relock → remove → place again; the original key works.
+- [ ] 2x2 and 3x3 grids; a fresh creative or `/give` lock put straight into the grid pairs and the key matches it.
+- [ ] Copy from a key; shift-craft a stack of blanks; cancel the preview; full inventory; renamed and enchanted sources.
+- [ ] A stackable third-party source tagged `locks:keys`: counts conserved, one blank per key.
+- [ ] Damaged-credential and unrelated items in the grid: no result, nothing changed.
+- [ ] Mechanical crafters on Create 6.0.8 and 0.5.1.j: the source returns once, the key matches;
+      `allowRegularCraftingInCrafter = false` respected; stalled output, chunk reload and breaking the crafter mid-craft.
+- [ ] Diamond lock paired before placing, and one placed and removed: upgrade both to netherite; compare pin count,
+      credential, name, enchantments and Awareness owner.
+- [ ] Held ring, Curios ring, key, wrong key, Master Key and Awareness on the same chest.
+- [ ] Ring screen: every click type, number-key and off-hand swaps on the ring, dropping it, two worn rings, death and
+      disconnect, full inventory, partial transfers of stackable keys, recovery of quarantined entries.
+- [ ] Sneak + right-click the air opens the worn ring; ordinary block clicks are unaffected.
+
+Vaults (each Create version):
+- [ ] 1x1x1, 1x1x3, 2x2x6 and 3x3x9 vaults, both axes, every face, controller and member, negative coordinates, a vault
+      across a chunk border and a restart with the opposite chunk-load order.
+- [ ] Wrench rotation, wrench splitting and sneak-wrench dismantling refused with the message while a lock is attached.
+- [ ] Funnels, mechanical arms, packagers, stock links and item hatches (6.0.8).
+- [ ] Pistons, gantries, pulleys, elevators, minecart assemblers and trains refuse a vault with a lock.
+- [ ] Carry On present: no part of a vault with a lock can be picked up.
+
+Arenas:
+- [ ] A player keeps a chest screen open during a reset and cannot take the new rewards; a player one pin from finishing
+      cannot finish after a reset.
+- [ ] Barrels and both halves of a double chest; `execute in` another dimension; relative and local coordinates from a
+      command block.
+- [ ] Oversized regions and non-op callers refused with no change.
+
+**Limitations:**
+- A handler revoked when its container locked stays retired after unlocking; consumers re-fetch the capability (Create's
+  behaviours and Forge's hopper hooks do).
+- Item-handler guards read the world on the server thread only. An operation from another thread, on a vanilla container
+  or a Create vault, uses the server thread's last answer while no lock anywhere has changed since, and is refused
+  otherwise.
+- Lock cleanup when a block is replaced runs from the block-update hook, which vanilla skips in border (non-ticking)
+  chunks, as before.
+- Two pre-1.8.2 locks sharing an integer credential stay opened by each other's keys.
+- Moving locks with contraptions, vault addons and inventories exposed through other APIs than Forge's item handler are not
+  supported.
+
 ## Door Compatibility (new in 1.8.1)
 
 A lock on a recognised door binds the whole door and is checked on every path that opens it. Adapters live in

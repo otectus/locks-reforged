@@ -1,60 +1,85 @@
 # Arena reset example datapack
 
-A small Minecraft 1.20.1 datapack (pack format 15) showing how an arena or dungeon can lock its chests and barrels again with the Locks Reforged `/locks` commands after its own loot and boss reset. It needs Locks Reforged 1.8.0 or later, and no player, held key or fake player.
+A runnable Minecraft 1.20.1 datapack (pack format 15) that resets a boss arena every five minutes with Locks Reforged's
+`/locks` commands: it locks the reward chest again, puts fresh rewards in, respawns a demo boss and schedules the next
+reset. It needs Locks Reforged **1.8.2** or later on Forge 47.x, and no player, held key or fake player.
 
 | Function | Purpose |
 | --- | --- |
-| `locks_demo:setup` | Run once. Creates the `locks_demo` scoreboard objective. |
-| `locks_demo:reset` | The reset: two point relocks (one keeps the combination, one rerolls it), an area relock of the whole arena box, and a query. Results go to `#changed` and `#locked` on `locks_demo`. |
-| `locks_demo:ensure` | Recovery for a reset that deleted a lock: relocks the existing lock, or creates a new plain iron lock if none is left. |
-| `locks_demo:schedule_reset` | **One-shot**: runs `locks_demo:reset` once, five minutes from now. |
-| `locks_demo:recurring_reset` | Optional repeating wrapper: resets now and schedules itself again in five minutes. |
-| `locks_demo:load_and_reset`, `locks_demo:reset_and_release` | Optional: load the arena with chunk tickets, reset two seconds later, then remove the tickets. |
+| `arena:load` | Runs on every load and `/reload` (through `#minecraft:load`). Only creates the `arena_reset` objective. |
+| `arena:start` | Starts the loop: clears any pending cycle, then runs `arena:cycle`. |
+| `arena:stop` | Stops the loop. Nothing else changes. |
+| `arena:cycle` | One reset (see below), then exactly one next cycle in 6000 ticks (five minutes at 20 TPS). |
+| `arena:refill_and_respawn` | **Demo** refill and boss respawn. Replace it with your own system. |
+| `arena:failed` | Stops the loop, records `#failed`, and tells tagged admins why. |
+| `arena:status` | Shows how many locked records the chest has and whether the last reset failed. |
+| `arena:setup_demo` | Optional, for a test world: places the demo chest. |
 
 ## Install
 
-1. Change the coordinates in the `.mcfunction` files to your arena's. The examples use chests at `120 64 -30` and `124 64 -30` inside the box `112 60 -40` to `128 72 -24`, in the overworld.
-2. Copy the `arena_reset_datapack` folder into `<world>/datapacks/`.
-3. Run `/reload`, and check that `/datapack list` shows `file/arena_reset_datapack`.
-4. Run `/function locks_demo:setup` once.
+1. Change the coordinates and dimension to your arena's. The demo uses a chest at `100 64 100` and a boss at
+   `100 65 104` in `minecraft:overworld`. They appear in `cycle`, `refill_and_respawn`, `failed`, `status` and
+   `setup_demo`.
+2. Copy the `arena_reset_datapack` folder into `<world>/datapacks/` and run `/reload`. `/datapack list` should show
+   `file/arena_reset_datapack`.
+3. Optional, to receive failure messages: `/tag @s add arena_admin`.
+4. Start it once: `/function arena:start`.
 
-## Use
+To try it in a test world first: stand near `100 64 100`, run `/function arena:setup_demo`, then `/function arena:start`.
 
-Call `/function locks_demo:reset` from your own reset, **after** it has restored the loot and the boss. Relocking never refills a chest, resets a boss or hands out items; it only locks again what is already there. After it runs:
-
-- `#changed locks_demo` is the number of locks in the box that were open (or whose door was open) and are locked now. 0 means everything was already locked, which is an ordinary result, not an error.
-- `#locked locks_demo` is `1` if a lock at `120 64 -30` is locked, and `0` if it is unlocked **or if there is no lock there at all**.
-
-`execute store result` records those numbers. `execute store success` would record `1` for every command that ran without an error, even when its number is 0.
-
-**The arena's chunks must already be loaded.** The commands never load or generate chunks. If a chunk is not loaded, that command fails, names the chunk, and changes nothing. Keep players in the arena, load it with your own arena system, or use `load_and_reset`, which adds vanilla `forceload` tickets, resets two seconds later (once the chunks have loaded), and removes the tickets again.
-
-The functions use `execute in minecraft:overworld` and absolute coordinates on purpose. A function called by a player runs at that player, but a **scheduled** function runs as the server with no player context, so relative coordinates would point somewhere else.
-
-## Scheduling
+## What one cycle does
 
 ```mcfunction
-/schedule function locks_demo:reset 300s replace
+scoreboard players set #ready arena_reset 0
+execute in minecraft:overworld store success score #ready arena_reset run locks ensure 100 64 100 locks:iron_lock removable false
+execute if score #ready arena_reset matches 1 in minecraft:overworld run function arena:refill_and_respawn
+execute if score #ready arena_reset matches 1 in minecraft:overworld store success score #ready arena_reset run locks ensure 100 64 100 locks:iron_lock removable false
+execute if score #ready arena_reset matches 1 run schedule function arena:cycle 6000t replace
+execute unless score #ready arena_reset matches 1 run function arena:failed
 ```
 
-This is **one-shot**: the reset runs once, five minutes (300 seconds) later, and never again. `replace` cancels a pending run of the same function first, so scheduling twice does not stack resets. `locks_demo:schedule_reset` does exactly this.
+1. **Lock first.** `locks ensure` locks the chest's existing lock again, or creates a fixed iron lock if the old one is
+   gone. Anyone who still has the chest open loses the view, and anyone picking the lock loses their progress, **before**
+   new rewards go in. Keys made for the existing lock keep working.
+2. **Refill and respawn** only if the chest is locked. The demo kills only its own tagged boss, clears the chest and puts
+   the rewards into fixed slots, so nothing piles up over cycles, then spawns one new boss.
+3. **Confirm** the lock again (idempotent: an already locked lock just stays locked).
+4. **Schedule exactly one** next cycle (`replace` drops a pending one), or stop and report.
 
-Nothing repeats unless a function schedules itself again. `locks_demo:recurring_reset` does that: it resets, then schedules itself for five minutes later. Start it with `/function locks_demo:recurring_reset` and stop it with `/schedule clear locks_demo:recurring_reset`. Do not put a reset in a `tick` function: it would relock everything every tick, making the arena impossible to loot.
+`removable false` makes the arena's lock a fixture: it can be picked and opened as usual, but players cannot take it home
+with sneak + empty hand, and Carry On cannot carry the chest away. You do not need to turn `Allow Removing Locks` off for
+the whole server.
 
-## When a lock was deleted: `ensure`
+## Things to know
 
-`relock` only acts on locks that still exist. If your reset replaced a chest, or a player took an unlocked lock off (the `Allow Removing Locks` option), the old lock is gone. `locks_demo:ensure` handles that:
+- **The arena's chunks must be loaded** when a cycle runs: players nearby, or your own chunk loading. Locks never loads or
+  generates chunks. If a chunk is not loaded, `ensure` fails, nothing new is put in the chest, and the loop stops with a
+  message. This pack adds no chunk tickets and changes no server setting.
+- **Scheduled functions have no player.** They run as the server, with no position and no dimension of their own, which is
+  why every command names its dimension with `execute in` and uses absolute coordinates.
+- **`/reload` is safe.** Reloading only runs `arena:load`, which creates the objective if it is missing. It never refills,
+  spawns or schedules anything. A pending cycle keeps its schedule.
+- **A failure stops the loop.** A missing chest, an unloaded chunk or a lock of another type on the chest (`ensure` never
+  replaces a lock) makes the cycle report the failure and schedule nothing. Check `/locks info 100 64 100`, fix it, then run
+  `/function arena:start` again.
+- **If your arena rebuilds its structure** (block replacement, a structure regeneration that takes several ticks), call the
+  final `ensure` from the step that runs after the rebuild has completed and any lock cleanup has run, and keep players out
+  until then. A lock created before a delayed cleanup can be removed again by it on a later tick.
+- **Your own refill**: replace `arena:refill_and_respawn` with your loot and boss system, keeping the order: lock, refill,
+  confirm, schedule.
 
-```mcfunction
-execute in minecraft:overworld run locks ensure 120 64 -30 locks:iron_lock
-```
+## Reading results
 
-- If a lock still covers the chest, it is simply locked again and **kept as it was**: its tier, enchantments, key and combination.
-- Only if no lock is left does it create **a new plain iron lock**. A new lock has a **new key**: keys made for the deleted lock will not open it, and no command can bring the old lock back.
-- `ensure` works on a single chest, a double chest, a barrel or a door. It refuses a target that partly overlaps another lock, a chunk that is not loaded, and anything that is not a lock item (`locks:iron_lock`, `locks:wood_lock`, a custom lock type, and so on).
+- `execute store success` records whether a `/locks` command ran without an error: 1 or 0. The cycle uses it as its
+  "is the chest locked" gate.
+- `execute store result` records the number: for `ensure`, `relock` and `unlock`, how many lock records are in the
+  requested state afterwards; for `query`, a count (0 is an ordinary answer). See the
+  [command reference](../../docs/commands.md).
 
-If your arena should never lose a lock, run `ensure` for each lock position in your reset, or turn `Allow Removing Locks` off in the server config. That option applies to the whole server.
+## Tested
 
-## More
-
-See [docs/ADMINISTRATION.md](../../docs/ADMINISTRATION.md) for every `/locks` subcommand, the loaded-chunk and budget rules, what happens to players who are picking a lock or have the chest open during a reset, and the enchantment and generation settings.
+On a development dedicated server with Locks Reforged 1.8.2, driven from RCON: `/function arena:start` relocked an open
+chest before refilling it; a second cycle replaced the rewards without accumulating them and left one boss; exactly one
+cycle was pending afterwards; `/reload` spawned nothing; a `schedule function` run relocked the chest; a repeating command
+block ran `locks query`; and with the chest removed the cycle stopped with `#failed` set and nothing scheduled. When the
+lock had been removed, the cycle created a new fixed lock.

@@ -19,4 +19,10 @@ public interface ILockableStorage extends INBTSerializable<ListTag>
 	void add(Lockable lkb);
 
 	void remove(int id);
+
+	// Saved records kept verbatim because they cannot be read safely (see LockableStorage).
+	default List<net.minecraft.nbt.CompoundTag> quarantined()
+	{
+		return List.of();
+	}
 }

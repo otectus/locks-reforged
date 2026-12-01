@@ -8,6 +8,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import melonslise.locks.common.service.LockMutationPolicy.EnsureVerdict;
 import melonslise.locks.common.service.LockMutationPolicy.Operation;
 import melonslise.locks.common.service.LockMutationPolicy.Outcome;
 import melonslise.locks.common.service.LockMutationPolicy.Query;
@@ -21,37 +22,44 @@ public class LockMutationPolicyTest
 	private static final Outcome WAS_OPEN = new Outcome(false, true, 0);
 	private static final Outcome ALREADY_LOCKED = new Outcome(true, true, 0);
 	private static final Outcome LOCKED_BUT_DOOR_OPEN = new Outcome(true, true, 1);
+	private static final Outcome DOOR_WOULD_NOT_CLOSE = new Outcome(false, false, 0);
 
 	@Test
-	void relockKeepCountsOnlyRealChanges()
-	{
-		assertTrue(LockMutationPolicy.counts(Operation.RELOCK_KEEP, WAS_OPEN));
-		assertFalse(LockMutationPolicy.counts(Operation.RELOCK_KEEP, ALREADY_LOCKED), "a redundant relock is a no-op, not a change");
-		assertTrue(LockMutationPolicy.counts(Operation.RELOCK_KEEP, LOCKED_BUT_DOOR_OPEN), "closing an open door is a change");
-	}
-
-	@Test
-	void rerollCountsEveryProcessedResetIncludingOnePin()
-	{
-		assertTrue(LockMutationPolicy.counts(Operation.RELOCK_REROLL, ALREADY_LOCKED), "the combination changed even though the flag did not");
-		assertTrue(LockMutationPolicy.counts(Operation.RELOCK_REROLL, WAS_OPEN));
-		// A one-pin lock keeps its only permutation, and is still a processed reset.
-		assertEquals(3, LockMutationPolicy.total(Operation.RELOCK_REROLL, List.of(ALREADY_LOCKED, WAS_OPEN, ALREADY_LOCKED)));
-	}
-
-	@Test
-	void unlockCountsOnlyLockedRecords()
-	{
-		assertTrue(LockMutationPolicy.counts(Operation.UNLOCK, new Outcome(true, false, 0)));
-		assertFalse(LockMutationPolicy.counts(Operation.UNLOCK, new Outcome(false, false, 0)));
-	}
-
-	@Test
-	void mixedGroupsSumPerRecord()
+	void relockResultCountsEveryRecordNowLockedIncludingAlreadyLockedOnes()
 	{
 		List<Outcome> mixed = List.of(WAS_OPEN, ALREADY_LOCKED, LOCKED_BUT_DOOR_OPEN, WAS_OPEN);
-		assertEquals(3, LockMutationPolicy.total(Operation.RELOCK_KEEP, mixed));
-		assertEquals(0, LockMutationPolicy.total(Operation.RELOCK_KEEP, List.of()), "no record is an ordinary zero");
+		assertEquals(4, LockMutationPolicy.matched(Operation.RELOCK_KEEP, mixed), "already locked is the requested state, not a failure");
+		assertEquals(4, LockMutationPolicy.matched(Operation.RELOCK_KEEP, mixed), "a retried reset returns the same number");
+		assertEquals(1, LockMutationPolicy.matched(Operation.RELOCK_KEEP, List.of(WAS_OPEN, DOOR_WOULD_NOT_CLOSE)), "a lock left open is not counted");
+		assertEquals(0, LockMutationPolicy.matched(Operation.RELOCK_KEEP, List.of()));
+	}
+
+	@Test
+	void changedCountsOnlyRealChanges()
+	{
+		assertTrue(LockMutationPolicy.changed(Operation.RELOCK_KEEP, WAS_OPEN));
+		assertFalse(LockMutationPolicy.changed(Operation.RELOCK_KEEP, ALREADY_LOCKED), "a redundant relock is a no-op, not a change");
+		assertTrue(LockMutationPolicy.changed(Operation.RELOCK_KEEP, LOCKED_BUT_DOOR_OPEN), "closing an open door is a change");
+		assertEquals(3, LockMutationPolicy.changed(Operation.RELOCK_KEEP, List.of(WAS_OPEN, ALREADY_LOCKED, LOCKED_BUT_DOOR_OPEN, WAS_OPEN)));
+	}
+
+	@Test
+	void rerollChangesEveryProcessedResetIncludingOnePin()
+	{
+		assertTrue(LockMutationPolicy.changed(Operation.RELOCK_REROLL, ALREADY_LOCKED), "the combination changed even though the flag did not");
+		assertTrue(LockMutationPolicy.changed(Operation.RELOCK_REROLL, WAS_OPEN));
+		// A one-pin lock keeps its only permutation, and is still a processed reset.
+		assertEquals(3, LockMutationPolicy.changed(Operation.RELOCK_REROLL, List.of(ALREADY_LOCKED, WAS_OPEN, ALREADY_LOCKED)));
+		assertEquals(3, LockMutationPolicy.matched(Operation.RELOCK_REROLL, List.of(ALREADY_LOCKED, WAS_OPEN, ALREADY_LOCKED)));
+	}
+
+	@Test
+	void unlockResultCountsRecordsNowOpen()
+	{
+		Outcome opened = new Outcome(true, false, 0), alreadyOpen = new Outcome(false, false, 0);
+		assertTrue(LockMutationPolicy.changed(Operation.UNLOCK, opened));
+		assertFalse(LockMutationPolicy.changed(Operation.UNLOCK, alreadyOpen));
+		assertEquals(2, LockMutationPolicy.matched(Operation.UNLOCK, List.of(opened, alreadyOpen)), "idempotent: an open lock is in the requested state");
 	}
 
 	private record Rec(int recordId, int credential) {}
@@ -67,28 +75,31 @@ public class LockMutationPolicyTest
 	}
 
 	@Test
-	void absenceIsNotAnUnlockedLock()
+	void queriesCountDistinctRecords()
 	{
-		assertEquals(0, LockMutationPolicy.query(Query.EXISTS, List.of()));
-		assertEquals(0, LockMutationPolicy.query(Query.LOCKED, List.of()));
-		assertEquals(0, LockMutationPolicy.query(Query.UNLOCKED, List.of()), "no record must not read as unlocked");
-		assertEquals(0, LockMutationPolicy.query(Query.COUNT, List.of()));
+		List<Boolean> mixed = List.of(true, false, true);
+		assertEquals(2, LockMutationPolicy.query(Query.LOCKED, mixed));
+		assertEquals(1, LockMutationPolicy.query(Query.UNLOCKED, mixed));
+		assertEquals(3, LockMutationPolicy.query(Query.PRESENT, mixed));
+		assertEquals(3, LockMutationPolicy.query(Query.COUNT, mixed), "count stays an alias of present");
+		assertEquals(1, LockMutationPolicy.query(Query.EXISTS, mixed), "exists stays a 0/1 answer");
 	}
 
 	@Test
-	void queryMixedStates()
+	void absenceIsAnOrdinaryZeroNotAnUnlockedLock()
 	{
-		List<Boolean> mixed = List.of(true, false);
-		assertEquals(1, LockMutationPolicy.query(Query.EXISTS, mixed));
-		assertEquals(1, LockMutationPolicy.query(Query.LOCKED, mixed), "any locked record makes it locked");
-		assertEquals(0, LockMutationPolicy.query(Query.UNLOCKED, mixed), "unlocked needs every record open");
-		assertEquals(2, LockMutationPolicy.query(Query.COUNT, mixed));
-		assertEquals(1, LockMutationPolicy.query(Query.UNLOCKED, List.of(false, false)));
+		for(Query query : Query.values())
+			assertEquals(0, LockMutationPolicy.query(query, List.of()), query.name());
 	}
 
 	@Test
-	void ensureCreatesOnlyWhenNothingCovers()
+	void ensureReusesOnlyCompatibleLocksAndNeverReplacesOthers()
 	{
+		assertEquals(EnsureVerdict.CREATE, LockMutationPolicy.ensure(List.of(), "locks:iron_lock"));
+		assertEquals(EnsureVerdict.REUSE, LockMutationPolicy.ensure(List.of("locks:iron_lock"), "locks:iron_lock"));
+		assertEquals(EnsureVerdict.REUSE, LockMutationPolicy.ensure(List.of("locks:iron_lock", "locks:iron_lock"), "locks:iron_lock"));
+		assertEquals(EnsureVerdict.CONFLICT, LockMutationPolicy.ensure(List.of("locks:diamond_lock"), "locks:iron_lock"), "a different tier is reported, never upgraded");
+		assertEquals(EnsureVerdict.CONFLICT, LockMutationPolicy.ensure(List.of("locks:iron_lock", "locks:gold_lock"), "locks:iron_lock"));
 		assertTrue(LockMutationPolicy.ensureCreates(0));
 		assertFalse(LockMutationPolicy.ensureCreates(1), "an existing lock always wins");
 	}

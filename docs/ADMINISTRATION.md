@@ -1,6 +1,8 @@
 # Locks Reforged: administration guide
 
-Arena resets with `/locks`, enchantment controls, and generated chest, barrel and door locks, including the loot containers of modded structures. Minecraft 1.20.1 and Forge 47.x. These features were added in 1.8.0.
+Arena resets with `/locks`, enchantment controls, and generated chest, barrel and door locks, including the loot containers of modded structures. Minecraft 1.20.1 and Forge 47.x. These features were added in 1.8.0; 1.8.2 refined the command results and target selection, added fixed (non-removable) locks and Create vault support.
+
+Companion references: [`/locks` command reference](commands.md), [Create compatibility](create-compatibility.md), [keys, key rings and credentials](key-system.md).
 
 - [Lock records and keys](#lock-records-and-keys)
 - [The `/locks` command](#the-locks-command)
@@ -10,35 +12,40 @@ Arena resets with `/locks`, enchantment controls, and generated chest, barrel an
 - [Enchantment controls](#enchantment-controls)
 - [Generated locks: chests, barrels and doors](#generated-locks-chests-barrels-and-doors)
 - [Configuration reference](#configuration-reference)
+- [Upgrading from 1.8.0 or 1.8.1](#upgrading-from-180-or-181)
 - [Upgrading from 1.7.x](#upgrading-from-17x)
 - [Limits and compatibility boundaries](#limits-and-compatibility-boundaries)
 
 ## Lock records and keys
 
-A placed lock is a **record**: a protected box of blocks (a chest, both halves of a double chest, both halves of a door, a barrel, or a free-form manual selection), plus the lock item and its state. Each record has two different numbers:
+A placed lock is a **record**: a protected box of blocks (a chest, both halves of a double chest, both halves of a door, a barrel, a whole Create vault, or a free-form manual selection), plus the lock item and its state. Each record has two different identities:
 
 - The **record number** (`Record #57` in `/locks info`) identifies that placed record within its dimension. Commands count and deduplicate records by this number.
-- The **key credential** is what keys and key rings carry. Two records can share a credential when a player pairs one key to several locks. Commands never print it.
+- The **key credential** is what keys and key rings carry. Two records can share a credential when a player pairs one key to several locks. Commands never print it. Locks made before 1.8.2 keep their integer credentials; new locks get 128-bit ones. See [keys, key rings and credentials](key-system.md).
 
 Records may also carry an **origin**: `player`, `worldgen`, `command`, `structure_template`, or `legacy_unknown`. Locks saved before 1.8.0 have no origin and show as `legacy_unknown`. That means *unknown*, never "generated".
 
+Since 1.8.2 a record also has a **removal policy** (removable, or fixed with `/locks ensure ... removable false`) and a persisted **revision** that grows with every saved change. A record spanning more than one chunk is also kept in the dimension's `data/locks_records.dat`, which decides between saved copies after a restart; see [Persistence across chunks](#persistence-across-chunks).
+
 ## The `/locks` command
 
-Every subcommand requires permission level 2. That covers operators, the server console, RCON, command blocks and datapack functions; ordinary players cannot use any part of the tree, diagnostics included.
+Every subcommand requires permission level 2. That covers operators, the server console, RCON, command blocks and datapack functions; ordinary players cannot use any part of the tree, diagnostics included. The complete reference, with every result and failure, is [`docs/commands.md`](commands.md).
 
 ```text
 /locks relock <pos> [keep|reroll]
 /locks unlock <pos>
-/locks query <pos> <exists|locked|unlocked|count>
+/locks query <pos> [locked|unlocked|present|exists|count]
 /locks info <pos>
 
 /locks area relock <from> <to> [keep|reroll]
 /locks area unlock <from> <to>
+/locks area query <from> <to> [locked|unlocked|present|exists|count]
 /locks area preview <from> <to>
 
-/locks ensure <pos> <lock_item>
+/locks ensure <pos> <lock_item> [removable <true|false>]
 
 /locks inspect door <pos>
+/locks inspect create
 
 /locks generation inspect <pos>
 /locks generation stats [dimension]
@@ -47,28 +54,26 @@ Every subcommand requires permission level 2. That covers operators, the server 
 
 Positions are normal block positions: absolute, `~` relative or `^` local, resolved from the command source's position and rotation. The command acts in the source's dimension, so `execute in minecraft:the_nether run locks ...` works on the Nether, and the same coordinates in two dimensions never refer to the same record. No player is needed.
 
-A point command selects every record whose protected box contains the block, so either half of a double chest or a door finds the same record. A record that covers more blocks is changed as a whole, and `/locks info` shows its full bounds. Area commands are described [below](#loaded-chunks-budgets-and-boundaries).
+A position selects its **whole logical target**: either half of a double chest selects both, any block of a door its whole door, any block of a Create vault the whole vault. Every record touching the target is acted on, including an older lock that covers only part of it, and a record covering more blocks is changed as a whole.
 
 | Command | What it does | Integer result |
 | --- | --- | --- |
-| `relock <pos>` or `relock <pos> keep` | Locks every record covering the block again and keeps its combination. | Records whose state changed: they were unlocked, or their door stood open. An already locked, closed record counts 0. |
-| `relock <pos> reroll` | The same, and also gives each record a new combination. The key credential, tier, pin count, owner, enchantments and placement are kept, so existing keys still fit. | Records processed. A one-pin lock has only one possible combination; it keeps it and still counts. |
-| `unlock <pos>` | Unlocks every record covering the block. It does not open inventories, resolve loot, start the minigame or hand out items, and it never forces a door open. | Records that were locked. |
-| `query <pos> exists` | Is at least one record here? | `1` or `0`. |
-| `query <pos> locked` | Is any record here locked? | `1` or `0`. |
-| `query <pos> unlocked` | Are there records here, and are all of them unlocked? No record is **not** an unlocked lock. | `1` or `0`. |
-| `query <pos> count` | How many distinct records cover the block? | The count. |
-| `info <pos>` | Lists up to 8 records: record number, lock item, pin count, state, target kind (`single_chest`, `double_chest`, `barrel`, `door`, `custom`, or `unloaded` when part of the record is not loaded), origin, bounds, whether an Awareness owner is recorded, and each enchantment with its effective enabled or disabled status. It never shows the pin order, the key credential, the secret salt, the raw item data or an owner's UUID. | Records described. |
-| `area relock <from> <to> [keep\|reroll]` | `relock` for every record wholly inside the region. | Sum of the point results. |
-| `area unlock <from> <to>` | `unlock` for every record wholly inside the region. | Sum of the point results. |
-| `area preview <from> <to>` | Changes nothing. Reports how many records lie wholly inside (locked and unlocked), and lists up to 8 records that cross the boundary and would be left alone. | Records eligible for change. |
-| `ensure <pos> <lock_item>` | See [`ensure`](#ensure-removed-locks-and-arena-design). | Records relocked, or `1` when it created a lock; `0` when nothing was needed. |
+| `relock <pos> [keep]` | Locks every record on the target again and keeps its combination. Fails when there is none. | Records locked afterwards, including ones that already were. |
+| `relock <pos> reroll` | The same, and gives each record a new combination. Credential, tier, pin count, owner, enchantments and placement are kept, so keys still fit. | Records locked afterwards. |
+| `unlock <pos>` | Unlocks every record on the target. Never opens an inventory, resolves loot, starts the minigame, hands out items or forces a door open. Fails when there is none. | Records unlocked afterwards. |
+| `query <pos> [locked\|unlocked\|present]` | Counts records on the target in that state (`locked` when omitted). `exists` answers 1/0, `count` equals `present`. | The count; 0 is an ordinary answer. |
+| `info <pos>` | The resolved target (for a vault its size, controller and axis), availability problems, and up to 8 records with number, item, pin count, state, target kind, origin, bounds, coverage, credential format, removal policy, Awareness owner and enchantments. Never shows pin orders, credentials, the salt, raw item data or owner UUIDs. | Records described. |
+| `area relock\|unlock <from> <to>` | The point command for every record whose footprint intersects the region; records reaching outside it are changed whole. | Records in the requested state afterwards. |
+| `area query <from> <to> [predicate]` | Counts records intersecting the region. | The count. |
+| `area preview <from> <to>` | Changes nothing; reports the records intersecting the region and lists the ones reaching outside it. | Records found. |
+| `ensure <pos> <lock_item> [removable <bool>]` | See [`ensure`](#ensure-removed-locks-and-arena-design). | Records locked on the target (1 when it created one). |
+| `inspect door`, `inspect create` | Read-only diagnostics for door locks and the Create integration. | See there. |
 | `generation inspect`, `stats`, `explain-loot` | Read-only diagnostics for automatic lock generation. See [Diagnostics](#diagnostics). | See there. |
 
-**Result versus success.** `execute store result` stores the integer above. `execute store success` stores `1` whenever the command ran without an error, *including* when the result is 0. Errors are malformed arguments, an unloaded chunk, a position outside the world, an exceeded budget, an invalid record, or (for `ensure`) a target it cannot lock. An error stores success `0` and result `0`, and nothing is changed.
+**Result versus success.** `execute store result` stores the integer above. `execute store success` stores `1` whenever the command ran without an error, *including* a query answering 0. Errors are malformed arguments, no lock to act on, a target or record that is only partly loaded, a position outside the world, an exceeded budget, an invalid record, a lock of a different type for `ensure`, or a door that would not close. An error stores success `0` and result `0`, and nothing is changed.
 
 ```mcfunction
-execute store result score #changed arena run locks area relock 112 60 -40 128 72 -24
+execute store result score #locked arena run locks area relock 112 60 -40 128 72 -24
 execute store success score #ok arena run locks area relock 112 60 -40 128 72 -24
 ```
 
@@ -78,25 +83,13 @@ execute store success score #ok arena run locks area relock 112 60 -40 128 72 -2
 
 Commands **only act on chunks that are already loaded**. They never load or generate terrain and never add chunk tickets. Before anything changes, a command checks that:
 
-- every chunk of the region, and every chunk a selected record occupies, is fully loaded. This includes a neighbouring chunk that holds the other half of a double chest;
+- every chunk of the region, every chunk of the target, and every chunk a selected record occupies is fully loaded. This includes a neighbouring chunk that holds the other half of a double chest, and the chunks of a record that reaches outside the region;
 - the region fits the budgets below;
 - each selected record still protects at least one existing block.
 
-If any check fails, the command reports the problem and changes **nothing**. For an unloaded chunk it names the chunk and dimension. Load the arena first: have players present, use your arena system's own loading, or add vanilla chunk tickets yourself. A ticket added with `forceload add` loads its chunk on a later tick, not during the command, so add the tickets, run the reset a moment later, then remove them:
+If any check fails, the command reports the problem and changes **nothing**. A query on a target that is only partly loaded fails too, instead of answering a misleading 0. For an unloaded chunk the message names the chunk and dimension. Load the arena first: have players present, use your arena system's own loading, or add vanilla chunk tickets yourself. A ticket added with `forceload add` loads its chunk on a later tick, not during the command, so add the tickets, run the reset a moment later (for example with `schedule function`), then remove them.
 
-```mcfunction
-# locks_demo:load_and_reset
-execute in minecraft:overworld run forceload add 112 -40 128 -24
-schedule function locks_demo:reset_and_release 2s replace
-
-# locks_demo:reset_and_release
-function locks_demo:reset
-execute in minecraft:overworld run forceload remove 112 -40 128 -24
-```
-
-Both functions are in the [example datapack](../examples/arena_reset_datapack/README.md).
-
-Area endpoints are **inclusive** and may be given in either order. An area command only touches records whose **whole** protected box lies inside the region. A double chest or door leaf that crosses the region's edge is excluded, never half-changed; `area preview` lists such records so you can widen the region.
+Area endpoints are **inclusive** and may be given in either order. An area command acts on every record whose protected footprint **intersects** the region. A record that reaches outside the region (a double chest across its edge, a large door) is acted on whole, never half-changed, after its whole footprint passed the checks above; `area preview` lists such records and marks any whose chunks are not all loaded.
 
 | Budget (server config, `[Commands]`) | Default | Hard maximum |
 | --- | --- | --- |
@@ -108,28 +101,43 @@ Commands find records through the chunks' own lock lists, never by visiting ever
 
 This is not a transaction across chunk files. Normal saving gives no such guarantee. It does guarantee that a refused command changes nothing, and if an unexpected error stops a command part-way, the error says how many records had already changed.
 
+### Persistence across chunks
+
+A record spanning two or more chunks is saved in each of them. Since 1.8.2 the dimension's `data/locks_records.dat` also holds the authoritative copy of every such record with its revision, and remembers deleted ones until every chunk they touched has been saved without them. When a chunk loads, an older copy of a record never replaces newer state, and a copy of a deleted or moved record is dropped, whatever order the chunks load in after a restart. Copies that disagree without either being newer (saves made before 1.8.2) are reported in the log, and the one in use is kept. Removing a lock no longer loads its other chunks to delete their copies.
+
 ## What a reset does to players and blocks
 
 An arena reset takes effect even while somebody is using the arena.
 
 - **Players picking a lock.** Every explicit `relock` or `unlock` ends all picking sessions on that record, for every player, even when the record was already locked and keeps its combination. Each record carries a session revision that changes with every reset, and a pin attempt or a late packet from before the reset is refused instead of finishing the old session, charging pick durability or reopening the lock. A config reload that changes which enchantments apply also ends open sessions, because a session caches the lock's enchantment levels.
-- **Players with the inventory open.** When a reset newly locks a chest, double chest or barrel, anyone viewing it has the screen closed. Their cursor stack goes back to them through the normal close. Beyond that, a chest-style view stops working the moment its inventory is locked against the viewer, by anyone and by any means: the server refuses further slot clicks, including a click already in flight, and closes the screen on the next tick. Only views of that exact inventory close; a crafting table or a chest next door stays open. The Awareness owner keeps their own view, as at the block. Supported views are vanilla chest-style menus: chests, trapped chests, double chests, barrels, and modded containers that reuse the vanilla chest menu. Other menu types are only protected against being opened.
-- **Pipes and other automation.** A container stops serving items to hoppers and to capability lookups while locked. When it becomes locked, the item handler other mods may have cached is revoked, and access returns once it is unlocked.
+- **Players with the inventory open.** When a reset newly locks a container, anyone viewing it has the screen closed. Their cursor stack goes back to them through the normal close. Beyond that, a view stops working the moment its inventory is locked against the viewer, by anyone and by any means: the server refuses further slot clicks, including a click already in flight, and closes the screen on the next tick. Only views of that exact inventory close; a crafting table or a chest next door stays open. The Awareness owner keeps their own view, as at the block. Covered views: chests, trapped chests, double chests (either half locked), barrels, modded containers that reuse the vanilla chest menu, hoppers, dispensers, droppers and shulker boxes. Other menu types are only protected against being opened. Create vaults have no screen.
+- **Pipes and other automation.** A locked container offers no item handler to new lookups, and every handler it handed out earlier, including one another mod fetched while it was unlocked and kept, re-checks the lock on every operation, so it stops moving items the moment the container is locked. On locking, the container's handler is also revoked; a mod that keeps using a revoked handler gets nothing from it even after unlocking, and needs to fetch the capability again, as Create's and most other mods' automation does. A hopper also cannot reach a locked half of a double chest through its open half. Create vaults are covered the same way; see [Create compatibility](create-compatibility.md).
 - **Doors.** Relocking always closes an open door, even when its lock already reports locked, with the normal sound and game event. A locked door hears no redstone and stores no power. Unlocking only releases the lock; the door then reacts to redstone exactly as vanilla would, so a door with a powered button or lever next to it opens, and an unpowered door stays shut.
 
-`relock` never creates a missing lock, never duplicates one, never rerolls unless asked, never changes a key, never takes items from anyone, and never refills a chest or resets a boss. Run your loot and boss reset first, then relock.
+`relock` never creates a missing lock, never duplicates one, never rerolls unless asked, never changes a key, never takes items from anyone, and never refills a chest or resets a boss. Lock first, then refill: the [example datapack](../examples/arena_reset_datapack/README.md) relocks before it puts new rewards in.
 
 ## `ensure`, removed locks and arena design
 
-`/locks ensure <pos> <lock_item>` is the explicit recovery path for an arena whose reset replaced a chest and with it the old lock.
+`/locks ensure <pos> <lock_item> [removable <true|false>]` makes sure a target is protected by a locked lock of a given type. It is the recovery path for an arena whose reset replaced a chest, and with it the old lock.
 
-- The lock item is checked every time, even when a lock already exists. It must be a registered lock item, including custom lock types; air, lock picks, other items and malformed ids are refused.
-- If any record covers the block, it is locked again, exactly like `relock keep`, and **the existing lock wins**: its tier, enchantments, key credential and combination are kept.
-- Only when no record covers the block does it create **one plain lock** of that item on a supported target: a single chest, a double chest whose halves match, a barrel, or a door leaf. Either half of a double chest or door may be given. The whole target must be loaded, must not partly overlap another lock, and must be lockable under `Lockable Blocks`, `Lockable Tags` and `Max Lockable Volume`. It does not roll any chance and needs no loot table. A new lock on a door closes it.
-- On a recognised **modded door** (a Macaw's garage door or portcullis, a Dramatic Doors tall door, a ManyIdeas big door, a Create sliding door and the like) it locks the whole door through its adapter instead: the door is closed and verified first, and nothing is created when that fails. Use `/locks inspect door <pos>` to see how a door resolves.
+- The lock item is checked every time, even when a lock already exists. It must be a registered lock type, including custom lock types; air, lock picks, other items and malformed ids are refused, even if they carry lock-shaped data.
+- The whole target is resolved and checked before anything is written.
+- If records are already on the target and **all of them are of the requested type**, they are locked again, exactly like `relock keep`, and kept as they are: tier, enchantments, key credential and combination.
+- A record of **a different type** on the target is a conflict: the command fails, names the record and changes nothing. It never replaces or "upgrades" a lock, which would silently break its keys.
+- Only when no record is on the target does it create **one plain lock** of that item, through the same validated placement as a player's: a single chest, a double chest whose halves match, a barrel, a door leaf, a recognised **modded door** as a whole (closed and verified first, as with `/locks inspect door`), or a complete **Create vault**. The whole target must be loaded, must not partly overlap another lock, and must be lockable under `Lockable Blocks`, `Lockable Tags` and the volume limits. It rolls no chance, needs no loot table, takes nothing from a player and drops nothing.
 - **A created lock is a new lock with a new key credential.** No command can recover the identity or combination of a record that was deleted, so keys made for the old lock will not open the new one. The command says so when it creates one.
+- **`removable false`** fixes the target's lock in place: it can still be picked, unlocked and relocked, but players cannot take it off with sneak + empty hand, Carry On cannot carry it away, and contraptions cannot move it. `removable true` releases it. Without the argument, existing locks keep their policy and a new lock is removable. Repeated calls create nothing new, play no sound when the lock was already locked and drop nothing.
 
-The existing `Allow Removing Locks` option (on by default) lets players take an *unlocked* lock off with an empty hand while sneaking. A removed lock no longer exists, so `relock` cannot restore it. For arenas, either run `ensure` for each lock position in the reset function, or turn `Allow Removing Locks` off if no lock on the server should ever be removable. Locks Reforged never changes that setting for you.
+The existing `Allow Removing Locks` option (on by default) lets players take an *unlocked* lock off with an empty hand while sneaking; when it is off, no lock can be removed, fixed or not. For arenas you no longer need to turn it off for the whole server: make the arena's locks fixed with `ensure ... removable false`. A lock that was removed anyway no longer exists, so `relock` cannot restore it; `ensure` creates a new one.
+
+Two kinds of arena reset:
+
+| Your arena | Use |
+| --- | --- |
+| The chest stays in place; contents and boss are refreshed | `relock` (or `ensure`, which relocks the existing lock). Keys keep working. |
+| The chest, structure or padlock is removed and rebuilt | `ensure` after the rebuild completed, with the arena's fixed tier. The new lock has a new credential. |
+
+If the rebuild runs over several ticks, run the final `ensure` after it has completed and any lock cleanup has run, and keep players out until then.
 
 A runnable example is in [`examples/arena_reset_datapack/`](../examples/arena_reset_datapack/README.md).
 
@@ -322,8 +330,24 @@ Two optional entry points in `melonslise.locks.common.worldgen.locks.LocksGenera
 | `Enable Door Compatibility`, `Enable Macaw's Doors` ... `Enable Create Doors` | server, `[Compatibility.Doors]` | `true` | new door locks only | Existing door locks stay enforced either way. |
 | `Max Door Members`, `Max Door Operation Blocks`, `Max Door Span` | server, `[Compatibility.Doors]` | 1,024 / 2,048 / 64 | door resolution and operations | Hard maximums 4,096 / 8,192 / 256. Manual selections keep `Max Lockable Volume`. |
 | `Log Door Compatibility Diagnostics` | server, `[Compatibility.Doors]` | `false` | logging | Rate-limited, one line per reason every 30 seconds. |
+| `Enable Create Vaults` | server, `[Compatibility.Create]` | `true` | new vault locks only | Existing vault locks stay enforced either way. |
+| `Max Vault Lock Volume` | server, `[Compatibility.Create]` | 81 | new vault locks | 1 to 81; replaces `Max Lockable Volume` for verified vaults only. |
+| `Enable Mechanical Crafter Key Pairing` | server, `[Compatibility.Create]` | `true` | Create mechanical crafters | Off: pairing crafts are ejected unconsumed. |
+| `Allow Removing Locks` | server, top level | `true` | sneak + empty-hand removal | Existing key. A fixed lock (`ensure ... removable false`) is never removable by hand. |
 
 Server config changes reload while the server runs ([see above](#reloading)). Common config changes affect generation from the next generated chunk. Tag changes apply after `/reload`.
+
+## Upgrading from 1.8.0 or 1.8.1
+
+- **Command results changed meaning.** `relock`, `unlock`, `ensure` and the `area` mutations now return the number of records in the requested state, counting ones that already were, instead of only the ones that changed. `query ... locked|unlocked` returns counts instead of 1/0 (the same for a single lock). A `relock` or `unlock` with no lock at the position, and an area mutation with no lock in the region, now fail instead of returning 0. `execute store success` on such a relock is now 0 when no lock is there (1.8.0 and 1.8.1 reported success and a result of 0). A pack that compared a relock's result with 0 to detect "nothing changed" needs a `query` before the relock instead.
+- **Area commands act on intersecting records** (whole, after checking their footprint) instead of only records wholly inside the region. Widen or narrow regions that relied on the old exclusion.
+- **`ensure` refuses a different lock type** on the target instead of relocking it. Make sure your function names the tier your arena actually uses.
+- **Network protocol 6.** Client and server must both run 1.8.2.
+- **New 128-bit credentials** for every lock that gets a credential from now on. Existing locks and keys keep their integer credentials and keep working. A world opened by 1.8.2 and then by an older build sees the new credentials as missing, and that build would give those locks and keys new random ones: keep a backup before downgrading.
+- **Unpaired keys stay unpaired.** A key without a credential (from `/give` or a creative tab) no longer picks up a random one in an inventory.
+- **Key rings**: entries an older build let in that are not valid keys (a nested ring, a blank, an unpaired key) are no longer used as keys; they are handed back to the owner the next time they open the ring.
+- **The example datapack** was rewritten (namespace `arena`, load tag, start/stop, failure stop). The old `locks_demo` functions are gone.
+- `data/locks_records.dat` appears in each dimension's folder; it is created automatically and older builds ignore it.
 
 ## Upgrading from 1.7.x
 
@@ -350,8 +374,9 @@ The door settings are in `[Compatibility.Doors]` of `locks-server.toml`. They on
 
 - Commands never load chunks; arenas must be loaded when a reset runs.
 - No command can restore a deleted record's identity or combination; `ensure` creates a new lock.
-- Open-view protection covers vanilla chest-style menus. Other mods' custom container menus need an adapter.
-- A mod that cached the resolved item-handler object itself, rather than Forge's capability optional, is outside what revoking can reach.
+- Open-view protection covers vanilla chest-style menus, hoppers, dispensers, droppers and shulker boxes. Other mods' custom container menus need an adapter.
+- Item handlers re-check the lock on every operation for vanilla containers (chests, barrels, hoppers, dispensers, droppers, shulker boxes, furnaces, brewing stands) and Create vaults. A modded container with its own item handler is only protected against new lookups while it is locked.
+- Create support covers item vaults, mechanical-crafter key pairing and contraption assembly on Create 0.5.1.x and 6.0.x; see [Create compatibility](create-compatibility.md#limits).
 - Mods that replace blocks directly, or break them through means other than the vanilla door-breaking AI, are not covered by the zombie door guard.
 - Respawning Structures support follows that mod's `forge1.20.1` callback API (`StructureRespawnEvents.AFTER_RESPAWN_EVENT`, version 4.4). If its API changes, the integration logs a warning and stays off.
 - Automatic generation only covers chunks generated from now on. There is no retrofit of existing worlds: an already generated chest may have been opened, refilled, moved or deliberately left unlocked. Use `/locks ensure` for specific containers.

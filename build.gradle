@@ -27,6 +27,8 @@ java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 // exclude the compat mixin sources + config and drop the extra mixin wiring. The mod still builds fine.
 ext.carryOnJar = file('libs/carryon-forge-1.20.1-2.1.2.7.jar')
 ext.hasCarryOn = carryOnJar.exists()
+// Every mixin config the shipped jar declares. The Create and door adapters need no mod at compile time and always ship.
+ext.releaseMixinConfigs = (["${mod_id}.mixins.json", "${mod_id}_doors.mixins.json", "${mod_id}_create.mixins.json"] + (hasCarryOn ? ["${mod_id}_carryon.mixins.json"] : [])).collect { it.toString() }
 // Opt-in release guard: -PrequireCarryOn=true (or the property in a release script) turns a missing Carry On jar
 // from a silent feature drop into a build failure. Off by default, so dev builds keep today's behavior.
 ext.requireCarryOn = project.hasProperty('requireCarryOn') && Boolean.parseBoolean(project.property('requireCarryOn').toString())
@@ -86,6 +88,7 @@ minecraft {
 
             arg "-mixin.config=${project.mod_id}.mixins.json"
             arg "-mixin.config=${project.mod_id}_doors.mixins.json"
+            arg "-mixin.config=${project.mod_id}_create.mixins.json"
             if (project.hasCarryOn) arg "-mixin.config=${project.mod_id}_carryon.mixins.json"
 
             property 'forge.logging.console.level', 'info'
@@ -105,6 +108,7 @@ minecraft {
 
             arg "-mixin.config=${project.mod_id}.mixins.json"
             arg "-mixin.config=${project.mod_id}_doors.mixins.json"
+            arg "-mixin.config=${project.mod_id}_create.mixins.json"
             if (project.hasCarryOn) arg "-mixin.config=${project.mod_id}_carryon.mixins.json"
 
             property 'forge.logging.console.level', 'info'
@@ -216,6 +220,7 @@ mixin {
     add sourceSets.main, "${project.mod_id}.refmap.json"
     config "${project.mod_id}.mixins.json"
     config "${project.mod_id}_doors.mixins.json"
+    config "${project.mod_id}_create.mixins.json"
     if (project.hasCarryOn)
         config "${project.mod_id}_carryon.mixins.json"
 }
@@ -230,9 +235,66 @@ jar {
             "Implementation-Version"  : project.mod_version,
             "Implementation-Vendor"   : project.mod_authors,
             "Implementation-Timestamp": new Date().format("yyyy-MM-dd'T'HH:mm:ssZ"),
-            "MixinConfigs"            : project.hasCarryOn ? "${project.mod_id}.mixins.json,${project.mod_id}_doors.mixins.json,${project.mod_id}_carryon.mixins.json" : "${project.mod_id}.mixins.json,${project.mod_id}_doors.mixins.json"
+            "MixinConfigs"            : project.releaseMixinConfigs.join(',')
         ])
     }
 }
 
 jar.finalizedBy('reobfJar')
+
+// Release-time check of the artifact itself: the reobfuscated jar must contain every mixin config the manifest names,
+// every mixin class and plugin those configs name, a readable refmap with entries for the remapped core hooks, and the
+// optional Create and door adapters it advertises. A local build that silently left an adapter out fails here instead
+// of shipping. Runs as part of 'build'.
+tasks.register('verifyReleaseJar') {
+    dependsOn 'reobfJar'
+    def jarFile = layout.buildDirectory.file("libs/${archivesBaseName}-${project.mod_version}.jar")
+    inputs.file(jarFile)
+    doLast {
+        def zip = new java.util.zip.ZipFile(jarFile.get().asFile)
+        try {
+            def problems = []
+            def entry = { String name -> zip.getEntry(name) }
+            def text = { String name -> zip.getInputStream(zip.getEntry(name)).getText('UTF-8') }
+            def manifest = new java.util.jar.Manifest(zip.getInputStream(zip.getEntry('META-INF/MANIFEST.MF')))
+            def listed = (manifest.mainAttributes.getValue('MixinConfigs') ?: '').split(',').findAll { it }
+            if (listed.toSet() != project.releaseMixinConfigs.toSet())
+                problems << "manifest MixinConfigs ${listed} != expected ${project.releaseMixinConfigs}"
+            def slurper = new groovy.json.JsonSlurper()
+            listed.each { config ->
+                if (entry(config) == null) { problems << "missing mixin config ${config}"; return }
+                def json = slurper.parseText(text(config))
+                def pkg = json.package.replace('.', '/')
+                ((json.mixins ?: []) + (json.client ?: []) + (json.server ?: [])).each { mixin ->
+                    if (entry("${pkg}/${mixin.replace('.', '/')}.class") == null)
+                        problems << "${config}: mixin class ${mixin} missing"
+                }
+                if (json.plugin && entry(json.plugin.replace('.', '/') + '.class') == null)
+                    problems << "${config}: plugin ${json.plugin} missing"
+            }
+            def refmapName = "${project.mod_id}.refmap.json"
+            if (entry(refmapName) == null)
+                problems << "missing refmap ${refmapName}"
+            else {
+                def mappings = slurper.parseText(text(refmapName)).mappings ?: [:]
+                ['CraftingMenuMixin', 'StructureTemplateMixin', 'ChestMenuMixin', 'HopperMenuMixin', 'ServerLevelMixin'].each { core ->
+                    if (!mappings.keySet().any { it.endsWith('/' + core) })
+                        problems << "refmap has no entries for ${core}"
+                }
+            }
+            ['melonslise/locks/common/compat/create/CreateVaultLocks.class', 'melonslise/locks/common/compat/create/CreateCompat.class',
+             'melonslise/locks/common/compat/door/DoorCompat.class'].each { cls ->
+                if (entry(cls) == null) problems << "missing adapter class ${cls}"
+            }
+            def modsToml = text('META-INF/mods.toml')
+            if (!modsToml.contains("version=\"${project.mod_version}\""))
+                problems << "mods.toml does not declare version ${project.mod_version}"
+            if (!problems.isEmpty())
+                throw new GradleException("Release jar check failed:\n - " + problems.join('\n - '))
+            logger.lifecycle("Release jar check passed: ${listed.size()} mixin configs, refmap and adapters present in ${jarFile.get().asFile.name}")
+        } finally {
+            zip.close()
+        }
+    }
+}
+build.dependsOn('verifyReleaseJar')

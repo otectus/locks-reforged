@@ -2,12 +2,8 @@ package melonslise.locks.common.compat;
 
 import melonslise.locks.Locks;
 import melonslise.locks.common.config.LocksServerConfig;
-import melonslise.locks.common.init.LocksEnchantments;
-import melonslise.locks.common.init.LocksItems;
-import melonslise.locks.common.init.LocksTagHelper;
-import melonslise.locks.common.item.KeyRingItem;
-import melonslise.locks.common.item.LockItem;
-import melonslise.locks.common.item.LockingItem;
+import melonslise.locks.common.key.Credential;
+import melonslise.locks.common.key.KeyCredentials;
 import melonslise.locks.common.util.Lockable;
 import melonslise.locks.common.util.LocksUtil;
 import net.minecraft.core.BlockPos;
@@ -105,7 +101,9 @@ public final class CarryOnCompat
 	 * always movable. Locked ones respect the config: optionally forbidden outright, optionally
 	 * requiring authorization (matching key / key ring / master key anywhere in the inventory,
 	 * Awareness owner, or creative). Because Carry On requires empty hands to pick up, the whole
-	 * inventory is scanned rather than just the held item.
+	 * inventory is scanned rather than just the held item: a deliberate, separate policy from a click,
+	 * which only ever reads the held item. Credentials are read through the same validated rules as
+	 * everywhere else, never written.
 	 */
 	public static boolean canMoveLockedBlock(Player player, Lockable lkb)
 	{
@@ -118,10 +116,10 @@ public final class CarryOnCompat
 		if (player.isCreative())
 			return true;
 
-		int id = lkb.lock.id;
+		Credential credential = lkb.lock.credential;
 
 		Inventory inv = player.getInventory();
-		if (hasMatchingCredential(inv.items, id) || hasMatchingCredential(inv.offhand, id))
+		if (hasMatchingCredential(inv.items, credential) || hasMatchingCredential(inv.offhand, credential))
 			return true;
 
 		// Awareness: the player who placed the lock can carry it without a key.
@@ -129,24 +127,31 @@ public final class CarryOnCompat
 			return true;
 
 		// Curios key rings (worn in a curio slot rather than the main inventory).
-		if (curiosLoaded && !CuriosCompat.findMatchingKeyRing(player, id).isEmpty())
+		if (curiosLoaded && CuriosHelper.wornCredentials(player).contains(credential))
 			return true;
 
 		return false;
 	}
 
-	private static boolean hasMatchingCredential(Iterable<ItemStack> stacks, int lockId)
+	private static boolean hasMatchingCredential(Iterable<ItemStack> stacks, Credential credential)
 	{
 		for (ItemStack stack : stacks)
 		{
-			if (stack.isEmpty())
-				continue;
-			if (stack.getItem() == LocksItems.MASTER_KEY.get())
-				return true;
-			if (LocksTagHelper.isKey(stack) && LockingItem.getOrSetId(stack) == lockId)
-				return true;
-			if (stack.getItem() == LocksItems.KEY_RING.get() && KeyRingItem.containsId(stack, lockId))
-				return true;
+			switch (KeyCredentials.classify(stack))
+			{
+				case MASTER_KEY:
+					return true;
+				case KEY:
+					if (KeyCredentials.keyMatches(stack, credential))
+						return true;
+					break;
+				case KEY_RING:
+					if (KeyCredentials.ringCredentials(stack).contains(credential))
+						return true;
+					break;
+				default:
+					break;
+			}
 		}
 		return false;
 	}

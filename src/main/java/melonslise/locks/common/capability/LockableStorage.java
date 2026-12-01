@@ -24,6 +24,11 @@ public class LockableStorage implements ILockableStorage
 
 	public Int2ObjectMap<Lockable> lockables = new Int2ObjectLinkedOpenHashMap<Lockable>();
 
+	// Saved records this build cannot read safely (a missing or malformed credential, a corrupt entry). They are kept
+	// verbatim and written back on every save, never enforced and never given a made-up credential; /locks info reports
+	// them. Guarded by the same monitor as the map.
+	private final List<CompoundTag> quarantined = new ArrayList<>();
+
 	// Guards the fastutil map. It is written off the main thread (deserializeNBT and LevelChunkMixin.<init> run on
 	// C2ME worker threads) and read on the main thread, so every mutation and the cross-thread snapshot() copy
 	// happen under this monitor to publish writes safely (a fastutil open-addressing map copied while another
@@ -60,6 +65,18 @@ public class LockableStorage implements ILockableStorage
 		this.chunk.setUnsaved(true);
 	}
 
+	/** Copies of the records this chunk keeps verbatim because they cannot be read safely. */
+	public List<CompoundTag> quarantined()
+	{
+		synchronized(this.mutex)
+		{
+			List<CompoundTag> out = new ArrayList<>(this.quarantined.size());
+			for(CompoundTag raw : this.quarantined)
+				out.add(raw.copy());
+			return out;
+		}
+	}
+
 	@Override
 	public void remove(int id)
 	{
@@ -78,6 +95,8 @@ public class LockableStorage implements ILockableStorage
 		{
 			for(Lockable lkb : this.lockables.values())
 				list.add(Lockable.toNbt(lkb));
+			for(CompoundTag raw : this.quarantined)
+				list.add(raw.copy());
 		}
 		return list;
 	}
@@ -94,6 +113,7 @@ public class LockableStorage implements ILockableStorage
 		synchronized(this.mutex)
 		{
 			this.lockables.clear();
+			this.quarantined.clear();
 			for(int a = 0; a < nbt.size(); ++a)
 			{
 				CompoundTag nbt1 = nbt.getCompound(a);
@@ -103,19 +123,23 @@ public class LockableStorage implements ILockableStorage
 					Lockable lkb = Lockable.fromNbt(nbt1);
 					if(lkb.bb.volume() <= 0)
 					{
-						Locks.LOGGER.warn("Skipping lockable {} in chunk {}: non-positive bounding box volume", id, this.chunk.getPos());
+						Locks.LOGGER.warn("Quarantining lock record {} in chunk {}: non-positive bounding box volume", id, this.chunk.getPos());
+						this.quarantined.add(nbt1.copy());
 						continue;
 					}
 					if(lkb.stack.isEmpty())
 					{
-						Locks.LOGGER.warn("Skipping lockable {} in chunk {}: empty lock stack", id, this.chunk.getPos());
+						Locks.LOGGER.warn("Quarantining lock record {} in chunk {}: its lock item no longer exists", id, this.chunk.getPos());
+						this.quarantined.add(nbt1.copy());
 						continue;
 					}
 					this.lockables.put(lkb.id, lkb);
 				}
 				catch(Exception e)
 				{
-					Locks.LOGGER.warn("Skipping malformed lockable {} in chunk {}: {}", id, this.chunk.getPos(), e.toString());
+					// Kept, not deleted: a record that cannot be read safely today is still the only copy of that lock.
+					Locks.LOGGER.warn("Quarantining unreadable lock record {} in chunk {} (kept verbatim, not enforced): {}", id, this.chunk.getPos(), e.toString());
+					this.quarantined.add(nbt1.copy());
 				}
 			}
 		}

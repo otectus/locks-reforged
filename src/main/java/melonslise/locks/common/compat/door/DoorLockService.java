@@ -249,7 +249,13 @@ public final class DoorLockService
 
 	public static Placement placeOnDoor(Level level, DoorTarget target, ItemStack lockStack, Transform transform, @Nullable Entity placer, LockOrigin origin)
 	{
-		return withoutSnapshotCapture(level, () -> placeOnDoorNow(level, target, lockStack, transform, placer, origin));
+		return placeOnDoor(level, target, lockStack, transform, placer, origin, true);
+	}
+
+	/** As above, with an explicit removal policy for the new record (an administrator's fixed lock). */
+	public static Placement placeOnDoor(Level level, DoorTarget target, ItemStack lockStack, Transform transform, @Nullable Entity placer, LockOrigin origin, boolean removable)
+	{
+		return withoutSnapshotCapture(level, () -> placeOnDoorNow(level, target, lockStack, transform, placer, origin, removable));
 	}
 
 	/**
@@ -273,12 +279,14 @@ public final class DoorLockService
 		}
 	}
 
-	private static Placement placeOnDoorNow(Level level, DoorTarget target, ItemStack lockStack, Transform transform, @Nullable Entity placer, LockOrigin origin)
+	private static Placement placeOnDoorNow(Level level, DoorTarget target, ItemStack lockStack, Transform transform, @Nullable Entity placer, LockOrigin origin, boolean removable)
 	{
 		Component problem = placementProblem(level, target);
 		if(problem != null)
 			return new Placement(PlaceResult.REFUSED, null, problem);
-		Lock lock = Lock.from(lockStack);
+		Lock lock = lockFor(lockStack);
+		if(lock == null)
+			return new Placement(PlaceResult.REFUSED, null, Component.translatable("locks.status.malformed_lock"));
 		if(lock.isLocked())
 		{
 			LockStateResult closed = closeTarget(level, target, placer);
@@ -289,6 +297,7 @@ public final class DoorLockService
 		if(handler == null)
 			return new Placement(PlaceResult.REFUSED, null, Component.translatable("locks.status.door.conflict"));
 		Lockable lockable = new Lockable(target.bounds(), target.binding(), lock, transform, lockStack, level, origin);
+		lockable.removable = removable;
 		if(!handler.add(lockable))
 			return new Placement(PlaceResult.REFUSED, null, Component.translatable("locks.status.door.conflict"));
 		if(lock.isLocked())
@@ -306,17 +315,42 @@ public final class DoorLockService
 	 */
 	public static Placement placeCuboid(Level level, Cuboid6i bounds, ItemStack lockStack, Transform transform, @Nullable Entity placer, LockOrigin origin)
 	{
-		return withoutSnapshotCapture(level, () -> placeCuboidNow(level, bounds, lockStack, transform, placer, origin));
+		return placeCuboid(level, bounds, lockStack, transform, placer, origin, LocksServerConfig.MAX_LOCKABLE_VOLUME.get(), true);
 	}
 
-	private static Placement placeCuboidNow(Level level, Cuboid6i bounds, ItemStack lockStack, Transform transform, @Nullable Entity placer, LockOrigin origin)
+	/**
+	 * As above, for a target whose own validation allows a different volume (a whole, verified Create vault) and with an
+	 * explicit removal policy for the new record.
+	 */
+	public static Placement placeCuboid(Level level, Cuboid6i bounds, ItemStack lockStack, Transform transform, @Nullable Entity placer, LockOrigin origin, int maxVolume, boolean removable)
+	{
+		return withoutSnapshotCapture(level, () -> placeCuboidNow(level, bounds, lockStack, transform, placer, origin, maxVolume, removable));
+	}
+
+	// The record's lock, built from the normalized stack, or null when the stack's credential is malformed.
+	@Nullable
+	private static Lock lockFor(ItemStack lockStack)
+	{
+		try
+		{
+			return Lock.from(lockStack);
+		}
+		catch(IllegalStateException e)
+		{
+			return null;
+		}
+	}
+
+	private static Placement placeCuboidNow(Level level, Cuboid6i bounds, ItemStack lockStack, Transform transform, @Nullable Entity placer, LockOrigin origin, int maxVolume, boolean removable)
 	{
 		if(firstOverlap(level, bounds, null) != null)
 			return new Placement(PlaceResult.REFUSED, null, null);
 		ILockableHandler handler = handler(level);
-		if(handler == null || bounds.volume() > LocksServerConfig.MAX_LOCKABLE_VOLUME.get())
+		if(handler == null || bounds.volume() > maxVolume)
 			return new Placement(PlaceResult.REFUSED, null, null);
-		Lock lock = Lock.from(lockStack);
+		Lock lock = lockFor(lockStack);
+		if(lock == null)
+			return new Placement(PlaceResult.REFUSED, null, Component.translatable("locks.status.malformed_lock"));
 		if(lock.isLocked())
 		{
 			LockStateResult closed = closeCuboid(level, bounds, placer);
@@ -324,7 +358,8 @@ public final class DoorLockService
 				return new Placement(PlaceResult.REFUSED, null, Component.translatable(closed.messageKey()));
 		}
 		Lockable lockable = new Lockable(bounds, null, lock, transform, lockStack, level, origin);
-		if(!handler.add(lockable))
+		lockable.removable = removable;
+		if(!handler.add(lockable, maxVolume))
 			return new Placement(PlaceResult.REFUSED, null, null);
 		if(lock.isLocked())
 		{

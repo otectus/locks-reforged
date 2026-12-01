@@ -1,5 +1,7 @@
 package melonslise.locks.common.container;
 
+import melonslise.locks.common.key.Credential;
+
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -35,7 +37,7 @@ public class LockSessionRevisionTest
 	@Test
 	void resetThatKeepsLockAndCombinationStillRejectsPreResetAttempts()
 	{
-		Lock lock = Lock.generate(42, 6, true, new Random(9L));
+		Lock lock = Lock.generate(new Credential.Legacy(42), 6, true, new Random(9L));
 		LockRevision revision = new LockRevision();
 		int opened = revision.current();
 		byte[] before = pins(lock);

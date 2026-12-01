@@ -8,10 +8,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.Tag;
 import net.minecraft.world.InteractionResultHolder;
-import net.minecraft.world.InteractionResult;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.common.capabilities.ICapabilityProvider;
@@ -34,25 +31,17 @@ public class KeyRingItem extends Item
 		return new CapabilityProvider(ForgeCapabilities.ITEM_HANDLER, new KeyRingInventory(stack, this.rows, 9));
 	}
 
-	public static boolean containsId(ItemStack stack, int id)
-	{
-		ListTag list = stack.getOrCreateTag().getList("Items", Tag.TAG_COMPOUND);
-		for(int a = 0; a < list.size(); ++a)
-		{
-			CompoundTag tag = list.getCompound(a).getCompound("tag");
-			if(tag.contains("Id") && tag.getInt("Id") == id)
-				return true;
-		}
-		return false;
-	}
-
+	// Opens the ring bound to the exact slot it is held in. The use is handled on both sides, so the other hand's item is
+	// not used by the same click.
 	@Override
 	public InteractionResultHolder<ItemStack> use(Level world, Player player, InteractionHand hand)
 	{
 		ItemStack stack = player.getItemInHand(hand);
-		if(!player.level().isClientSide)
-			NetworkHooks.openScreen((ServerPlayer) player, new KeyRingContainer.Provider(stack), new KeyRingContainer.Writer(hand));
-		return new InteractionResultHolder<>(InteractionResult.PASS, stack);
+		if(!world.isClientSide)
+		{
+			KeyRingContainer.Location location = KeyRingContainer.Location.hand(player, hand);
+			NetworkHooks.openScreen((ServerPlayer) player, new KeyRingContainer.Provider(stack, location), new KeyRingContainer.Writer(location));
+		}
+		return InteractionResultHolder.sidedSuccess(stack, world.isClientSide);
 	}
-
 }

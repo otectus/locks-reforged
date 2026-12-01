@@ -56,7 +56,18 @@ public class LockableInfo
 				return null;
 			}
 		}
-		return new LockableInfo(Cuboid6i.fromNbt(nbt.getCompound(Lockable.KEY_BB)), Lock.fromNbt(nbt.getCompound(Lockable.KEY_LOCK)), tr, ItemStack.of(nbt.getCompound(Lockable.KEY_STACK)), nbt.getInt(Lockable.KEY_ID), binding);
+		Lock lock;
+		try
+		{
+			lock = Lock.fromNbt(nbt.getCompound(Lockable.KEY_LOCK));
+		}
+		catch(Lock.MalformedCredentialException e)
+		{
+			// A template lock with no usable credential would be placed with a made-up one: leave it out instead.
+			Locks.LOGGER.warn("Skipping a structure-template lock with an unreadable credential: {}", e.getMessage());
+			return null;
+		}
+		return new LockableInfo(Cuboid6i.fromNbt(nbt.getCompound(Lockable.KEY_BB)), lock, tr, ItemStack.of(nbt.getCompound(Lockable.KEY_STACK)), nbt.getInt(Lockable.KEY_ID), binding);
 	}
 
 	public static CompoundTag toNbt(LockableInfo lkb)

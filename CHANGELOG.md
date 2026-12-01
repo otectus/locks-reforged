@@ -1,5 +1,79 @@
 # Locks Reforged Changelog
 
+## 1.8.2 — Forge 1.20.1
+
+### Key system fixes
+
+- **Key pairing no longer loses or duplicates the source.** The source lock or key went back to the grid as its whole stack, so a stackable source (an item a pack added to `locks:keys` or `locks:locks`) came back multiplied; now exactly one goes back and the grid keeps the rest. Pairing no longer writes into the grid while a result is previewed: result and returned source are built from one plan, so previews, shift-crafting and executors that ask in any order always agree. A brand-new lock in the grid gets its credential on the server before the result is shown, so keys cut from fresh locks still match.
+- **Key rings are a real inventory.** Only paired keys with a valid credential go in, through the ring's screen or another mod's automation alike; blanks, unpaired or damaged keys, other rings, lock picks, the Master Key and unrelated items are refused. Simulation never writes, bad slots and amounts change nothing, contents are decoded with slot and count checks, and every credential check reads the validated contents instead of raw NBT. Shift-clicking stackable keys in or out no longer loses or duplicates any.
+- **The ring screen belongs to one ring.** It is bound to the exact slot it was opened from (hand, inventory or Curios slot, chosen by the server); moving, dropping, swapping or losing that ring closes it, and while it is open the ring cannot be picked up, number-key or off-hand swapped, thrown or double-click collected. Held-ring use no longer falls through to the other hand.
+- **Worn (Curios) rings open with the gesture that was always documented.** Sneak + right-click the air with an empty main hand now sends a small request; the server checks everything again, opens your first worn ring in a fixed order, and rate-limits requests. It never fired before, because it listened to the wrong event. A worn ring now only acts on the lock model you are looking at, unobstructed, instead of scanning every loaded lock with the same credential.
+- **One key click, one decision.** A key, key ring, worn ring or the Master Key now acts on every lock on the target it opens, together: if any of them is locked they all unlock, otherwise they all lock. Previously the first locked record had to match, records were toggled one by one, and overlapping locks in mixed states could flip in opposite directions. Locks the key does not open keep the block shut. One sound per click.
+- **Reading never creates a credential.** Tooltips, ring scans, Curios and Carry On checks no longer write a random credential into what they look at. Unpaired keys stay unpaired ("Unpaired" in the tooltip) instead of turning into keys for nothing. A credential is only created by the server, for a lock.
+- **One credential policy everywhere**: held keys, rings, Curios, Carry On, recipes, commands and saved data use the same validated rules. The Master Key, rings, blanks and picks never count as ordinary keys, even when a datapack adds them to `locks:keys`. A damaged credential is reported ("Damaged credential") and never silently replaced.
+- **New 128-bit credentials.** Every lock that gets a credential from now on gets a random 128-bit one. Existing integer credentials keep working exactly as before; the two formats never match each other. Two old locks that happen to share a number stay equivalent, since old saves cannot tell which key was meant for which.
+- **Placement keeps the lock and its item in step.** The stored lock item gets its credential and pin count before the lock is built from it. Records saved by older builds whose stored item lacked a credential or pin count get the record's back on load, so removing such a lock returns an item that matches its keys.
+- **Diamond-to-netherite upgrades** keep the credential, name, enchantments and owner (keys still fit) and take the netherite tier's pin count instead of keeping the diamond count baked into a lock that had been placed before. The recipe type is now `locks:lock_smithing_transform`.
+- **Structure templates** give every placement its own lock item as well as its own lock, so placements no longer share item data.
+
+### Persistence
+
+- **A lock spanning several chunks keeps its newest state.** Each dimension now keeps the authoritative copy of such records, with a revision that only grows, in `data/locks_records.dat`. After a restart, an older copy saved in one of its chunks never replaces newer state, whatever order the chunks load in, and a deleted or moved record never comes back from a chunk that still held a copy. Disagreeing copies from older saves are logged; nothing is re-rolled.
+- **Removing a lock no longer loads its other chunks.** Deletion is remembered until every chunk it touched has been saved without it.
+- **Unreadable lock records are kept, not deleted.** A saved record with a damaged credential, a missing item or impossible bounds stays in its chunk unchanged but unenforced, is named in the log, and is reported by `/locks info`.
+
+### Commands
+
+The syntax of every 1.8.0/1.8.1 command is unchanged. New and changed:
+
+- **New `area query <from> <to> [locked|unlocked|present]`**, and **`query <pos> [predicate]`** with `locked` as the default and a new `present` predicate. Queries return counts of distinct records; 0 is an ordinary answer. (`exists` and `count` are kept.)
+- **New `ensure <pos> <lock_item> removable <true|false>`**: fixes an arena lock in place (players can still pick and unlock it, but cannot take it off by hand or carry it away with Carry On, and contraptions cannot move it) or releases it. The policy is saved with the record.
+- **Results**: `relock`, `unlock`, `ensure` and the `area` mutations return the records in the requested state, counting ones that already were, so a repeated reset returns the same number; the feedback says how many changed or were created. A relock or unlock with nothing to act on now fails instead of returning 0.
+- **Whole targets**: a position selects both halves of a double chest, a whole door, or a whole Create vault, and finds every record on it, including an older lock covering only part of it. A target that is only partly loaded fails with an availability error instead of answering 0.
+- **Areas act on records that intersect the region**, whole, after checking their entire footprint (including chunks outside the region); `area preview` lists the ones reaching outside and marks unloaded ones.
+- **`ensure` never replaces a lock**: a lock of a different type on the target is reported as a conflict and nothing changes. It now also locks a complete Create vault.
+- **`info`** shows the resolved target, availability problems, whether each record covers the whole target, its credential format and removal policy, and quarantined records. **New `inspect create`** shows the Create integration's state.
+- New error messages name the target and what to do about it.
+
+### Containers and automation
+
+- **Item handlers re-check the lock on every operation.** Handlers that other mods fetched from a chest, barrel, hopper, dispenser, dropper, shulker box, furnace or brewing stand while it was unlocked stop moving items the moment it is locked, simulation included; only new lookups were refused before. Brewing stands' side handlers are now protected at all.
+- **Hoppers** can no longer reach the items of a locked half of a double chest through its open half.
+- **Open screens**: hopper, dispenser, dropper and shulker box screens now become invalid when their inventory is locked against the viewer, like chest screens, and a reset closes them.
+
+### Create (0.5.1.x and 6.0.x)
+
+- **Item vaults lock whole.** A lock on any block of a vault covers the complete, verified vault (up to 3x3x9 = 81 blocks, within the new `Max Vault Lock Volume`), from a click, a manual selection naming one whole vault, or `/locks ensure`. A partly unloaded or incomplete vault is refused, never narrowed to one block. Locks attached anywhere on a vault (older partial ones included) protect its whole shared inventory, for keys, picks, break and explosion protection and commands.
+- **Locked vaults refuse automation**: hoppers, chutes, funnels, arms, packagers and other mods' pipes can neither insert nor extract, including any that cached the vault's inventory earlier; the guard sits inside Create's own versioned inventory, and every lock change tells Create's waiting consumers to look again, so transfer resumes as soon as the vault is unlocked.
+- **A vault carrying any lock keeps its footprint** until the lock is removed: vaults placed against it stay separate instead of merging, wrench rotation, splitting and dismantling are refused, and contraptions refuse to take any of its blocks, before anything is captured.
+- **Contraptions**: Locks' movement check now runs before any other mod's on both release lines and cannot be overridden by them. It also refuses blocks under fixed locks, besides locked blocks and doors with locks.
+- **Mechanical crafters pair keys** and return the source exactly once, for Locks' pairing recipe only, respecting `allowRegularCraftingInCrafter` and recipe automation exclusions. Where the crafter hook is not active, the pairing does not match in a crafter, so nothing is consumed.
+- New `[Compatibility.Create]` section in `locks-server.toml`: `Enable Create Vaults`, `Max Vault Lock Volume` (81), `Enable Mechanical Crafter Key Pairing`. `create:item_vault` joins `locks:lockable` as an optional entry.
+- Every Create hook is version-gated and checked against the installed jar's bytecode before it is applied (new `locks_create.mixins.json`); unsupported versions are reported and get no vault locks. Nothing about Create is needed to build or run Locks.
+
+### Example datapack and documentation
+
+- The example datapack in `examples/arena_reset_datapack/` was rewritten as a complete arena loop (namespace `arena`): load tag, start/stop, a cycle that locks before refilling, a demo refill and boss respawn that never accumulates, exactly one scheduled next cycle, and a failure stop. The 1.8.0 `locks_demo` functions are gone.
+- New references: `docs/commands.md`, `docs/create-compatibility.md`, `docs/key-system.md`.
+
+### Upgrading
+
+- **Network protocol bumped to `6`**: client and server must both run 1.8.2.
+- Saves gain optional data (`Rev`, `Removable` and 128-bit `Credential` tags, and `data/locks_records.dat`). Older builds ignore it, but they would give 128-bit locks and keys new random integer credentials: keep a backup before downgrading.
+- Datapacks that read `relock`/`unlock` results as "records that changed", `query ... locked` as 1/0 with several records on one block, or relied on area commands skipping records crossing the region's edge, should be checked (see `docs/commands.md`, "Changes from 1.8.0 and 1.8.1").
+
+### Other
+
+- The steel ore, deepslate steel ore, steel ingot and steel nugget textures were redrawn.
+
+### Build and validation
+
+- 349 unit tests (55 new) cover the credential codec (legacy 0/negative values, UUIDs, missing and malformed data, no cross-format match), the pairing plan (one source and one blank, repeated evaluation, missing or damaged credentials), the key decision (mixed states, duplicates, unmatched locks, the Master Key), ring slot decoding, vault geometry (both axes, widths 1-3, every valid length, the 81-block boundary, negative coordinates, neighbouring vaults, incomplete membership), record authority (revision ordering, stale copies, tombstones), command counting and `ensure` conflicts, regions crossing their edge, and lock upgrades.
+- The release build now checks the built jar: every mixin config the manifest names, every mixin class and plugin they name, refmap entries for the remapped core hooks, the Create and door adapter classes, and the version in `mods.toml`.
+- Runtime, development dedicated server driven by RCON and the dev-only `/locksdev` fake players: point and area commands and their results, `execute store`, conflicts and failures; cached chest handlers and hoppers refused once locked; held key rings, ring validation, keys from either half of a double chest, fixed and removable locks; a stale chunk copy (older revision, opposite state) losing to the authority after a restart that loaded that chunk first; a deletion tombstone created and cleared by chunk saves; and the example datapack through `/function`, `/reload`, `schedule`, a repeating command block and a failed reset.
+- Runtime, production jar on Forge 47.2.0 with Create 6.0.8 and with Create 0.5.1.j: all hooks applied; whole-vault locks (2x2x4, 3x3x6) from any block; hoppers and chutes (cached handler included) refused while locked and resumed on unlock; a full layer of vault blocks against a locked vault formed its own vault while the same layer merged with an unlocked one; bearing assembly refused for a vault with an unlocked lock and for a locked chest, allowed for a vault without a lock; state kept across a restart. The same jar without Create loads cleanly.
+- Not run yet (need a player client or setups not built for this release), listed in `KNOWN_ISSUES.md`: ring and chest screens with real clients, the Curios gesture, picking sessions during a reset with a real client, wrench actions by a player, mechanical-crafter pairing, packagers and trains, Carry On with Create, and multiplayer key QA.
+
 ## 1.8.1 — Forge 1.20.1
 
 ### Door-aware locking

@@ -1,17 +1,29 @@
 package melonslise.locks.common.compat;
 
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
 import melonslise.locks.Locks;
-import melonslise.locks.common.capability.ILockableHandler;
-import melonslise.locks.common.init.LocksCapabilities;
+import melonslise.locks.common.key.Credential;
+import melonslise.locks.common.key.KeyCredentials;
 import melonslise.locks.common.util.Lockable;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.fml.ModList;
 
+/**
+ * Curios key rings: rings worn in a Curios slot instead of held. Safe without Curios installed; every method answers as
+ * if nothing were worn. Reads only: nothing here writes a credential or changes a ring.
+ */
 public final class CuriosHelper
 {
 	private static boolean curiosLoaded = false;
+
+	// Slack in front of the clicked face within which a worn ring may count a lock model as aimed at. The model sits
+	// 0.05 in front of the block face; anything further away is behind something else.
+	private static final double AIM_SLACK = 0.25d;
 
 	private CuriosHelper() {}
 
@@ -22,43 +34,46 @@ public final class CuriosHelper
 			Locks.LOGGER.info("Curios detected — key ring curio support enabled");
 	}
 
-	public static ItemStack findMatchingKeyRing(Player player, int lockId)
+	public static boolean isLoaded()
 	{
-		if (!curiosLoaded || !isAimingAtLock(player, lockId))
-			return ItemStack.EMPTY;
-		return CuriosCompat.findMatchingKeyRing(player, lockId);
+		return curiosLoaded;
 	}
 
-	// Curios key rings are passive (no held item to aim with), so we only authorize
-	// lock toggling when the player is deliberately looking at the lock model itself.
-	// Otherwise the keychain would toggle on any right-click of the host block,
-	// re-locking a door/chest the instant the player tries to open it.
-	private static boolean isAimingAtLock(Player player, int lockId)
+	/** Every worn key ring, in the server's fixed order (slot identifier, then index). */
+	public static List<CuriosCompat.EquippedRing> equippedRings(Player player)
 	{
-		ILockableHandler handler = player.level()
-			.getCapability(LocksCapabilities.LOCKABLE_HANDLER)
-			.orElse(null);
-		if (handler == null)
+		return curiosLoaded ? CuriosCompat.equippedRings(player) : List.of();
+	}
+
+	/** The live stack in one Curios slot, or EMPTY. */
+	public static ItemStack stackInSlot(Player player, String slot, int index)
+	{
+		return curiosLoaded ? CuriosCompat.stackInSlot(player, slot, index) : ItemStack.EMPTY;
+	}
+
+	/** Every distinct credential the player's worn key rings present, from their validated contents. */
+	public static Set<Credential> wornCredentials(Player player)
+	{
+		Set<Credential> out = new LinkedHashSet<>();
+		for (CuriosCompat.EquippedRing ring : equippedRings(player))
+			out.addAll(KeyCredentials.ringCredentials(ring.stack()));
+		return out;
+	}
+
+	/**
+	 * Whether the player is deliberately looking at this record's lock model, unobstructed, within the distance of the
+	 * face they clicked. A worn ring has no held item to aim with, so this is what keeps it from toggling a lock every
+	 * time its owner simply opens the chest. Only the record actually clicked is tested, never every loaded lock that
+	 * happens to share a credential.
+	 */
+	public static boolean isAimingAt(Player player, Lockable lkb, Vec3 clickedAt)
+	{
+		Lockable.State state = lkb.getLockState(player.level());
+		if (state == null)
 			return false;
-
 		Vec3 eye = player.getEyePosition(1.0F);
-		Vec3 target = eye.add(player.getViewVector(1.0F).scale(5.0D));
-
-		for (Lockable lkb : handler.getLoaded().values())
-		{
-			if (lkb.lock.id != lockId)
-				continue;
-			Lockable.State state = lkb.getLockState(player.level());
-			if (state != null && state.bb.inflate(1d / 32d).clip(eye, target).isPresent())
-				return true;
-		}
-		return false;
-	}
-
-	public static ItemStack findAnyKeyRing(Player player)
-	{
-		if (!curiosLoaded)
-			return ItemStack.EMPTY;
-		return CuriosCompat.findAnyKeyRing(player);
+		double reach = eye.distanceTo(clickedAt) + AIM_SLACK;
+		Vec3 end = eye.add(player.getViewVector(1.0F).scale(reach));
+		return state.bb.inflate(1d / 32d).clip(eye, end).isPresent();
 	}
 }

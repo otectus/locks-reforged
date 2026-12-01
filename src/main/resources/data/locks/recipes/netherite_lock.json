@@ -1,5 +1,5 @@
 {
-	"type": "minecraft:smithing_transform",
+	"type": "locks:lock_smithing_transform",
 	"template":
 	{
 		"item": "minecraft:netherite_upgrade_smithing_template"

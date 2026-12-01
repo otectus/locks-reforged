@@ -1,22 +1,28 @@
 package melonslise.locks.common.recipe;
 
-import melonslise.locks.common.init.LocksItems;
-import melonslise.locks.common.init.LocksRecipeSerializers;
-import melonslise.locks.common.item.LockingItem;
-import melonslise.locks.common.recipe.KeyPairing.SlotKind;
-import net.minecraftforge.fml.LogicalSide;
-import net.minecraftforge.fml.util.thread.EffectiveSide;
+import java.util.Optional;
 
-import java.util.OptionalInt;
+import melonslise.locks.common.compat.create.CreateCrafting;
+import melonslise.locks.common.compat.create.CreateCraftingCommit;
+import melonslise.locks.common.init.LocksRecipeSerializers;
 import net.minecraft.world.inventory.CraftingContainer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CraftingBookCategory;
 import net.minecraft.world.item.crafting.CustomRecipe;
 import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraft.core.NonNullList;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
 
+/**
+ * {@code locks:crafting_key}: a Key Blank plus an unplaced lock or a paired key makes one new key with the source's
+ * credential. One blank is consumed; exactly one source item goes back to the grid with all its data.
+ *
+ * <p>Every method only reads the grid and works from the same {@link KeyPairing.Plan}, so a recipe preview, a repeated
+ * evaluation or an executor that asks for the remainder before the result can never make the two disagree, and nothing
+ * here writes to an input stack.
+ */
 public class KeyRecipe extends CustomRecipe
 {
 	public KeyRecipe(ResourceLocation id, CraftingBookCategory category)
@@ -33,42 +39,30 @@ public class KeyRecipe extends CustomRecipe
 	@Override
 	public boolean matches(CraftingContainer inv, Level world)
 	{
-		return KeyPairing.matches(inv);
+		// A mechanical crafter without Locks' crafter hook would consume the source: no match there, nothing consumed.
+		return !CreateCrafting.refusesPairing(inv) && KeyPairing.matches(inv);
 	}
 
 	@Override
-	public ItemStack assemble(CraftingContainer inv, net.minecraft.core.RegistryAccess registryAccess)
+	public ItemStack assemble(CraftingContainer inv, RegistryAccess registryAccess)
 	{
-		ItemStack source = KeyPairing.findSource(inv);
-		if(source.isEmpty())
+		Optional<KeyPairing.Plan> plan = KeyPairing.plan(inv);
+		if(plan.isEmpty())
 			return ItemStack.EMPTY;
-		ItemStack out = new ItemStack(LocksItems.KEY.get());
-		OptionalInt id = LockingItem.readId(source);
-		if(id.isPresent())
-			out.getOrCreateTag().putInt(LockingItem.KEY_ID, id.getAsInt());
-		// A source with no id yet (a lock taken straight from the creative menu into the grid, say) is
-		// stamped here so pairing still works — but only on the server, which owns the id. Doing it
-		// client-side would write a random id into the client copy of the source that the server would
-		// never send back, leaving a bogus id showing in its tooltip. The client simply previews a key
-		// with no id line; the server's result replaces it when the craft is taken.
-		else if(EffectiveSide.get() == LogicalSide.SERVER)
-			out.getOrCreateTag().putInt(LockingItem.KEY_ID, LockingItem.getOrSetId(source));
-		return out;
+		// Create's mechanical crafter collects only item-level remainders, so it would consume the source. When this
+		// assembly is the crafter's commit, hand it the source back through the crafting commit instead.
+		CreateCraftingCommit.recordPairing(KeyPairing.sourceRemainder(inv, plan.get()));
+		return KeyPairing.result(plan.get());
 	}
 
-	// The source lock or key is returned to the grid untouched, with all its NBT, enchantments, custom
-	// name and owner data. Only the blank is consumed, one per craft, so shift-crafting a stack of
-	// blanks yields one key each.
+	// The source lock or key goes back to its slot with all its NBT, enchantments, custom name and owner data: exactly
+	// one of it, since the crafting executor already keeps whatever the slot held beyond the one item it consumes. Only the
+	// blank is used up, one per craft, so shift-crafting a stack of blanks yields one key each.
 	@Override
 	public NonNullList<ItemStack> getRemainingItems(CraftingContainer inv)
 	{
 		NonNullList<ItemStack> list = NonNullList.withSize(inv.getContainerSize(), ItemStack.EMPTY);
-		for (int a = 0; a < list.size(); ++a)
-			if(KeyPairing.classify(inv.getItem(a)) == SlotKind.SOURCE)
-			{
-				list.set(a, inv.getItem(a).copy());
-				break;
-			}
+		KeyPairing.plan(inv).ifPresent(plan -> list.set(plan.sourceSlot(), KeyPairing.sourceRemainder(inv, plan)));
 		return list;
 	}
 

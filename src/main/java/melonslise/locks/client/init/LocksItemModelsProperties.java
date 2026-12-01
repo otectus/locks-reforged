@@ -1,6 +1,7 @@
 package melonslise.locks.client.init;
 
 import melonslise.locks.Locks;
+import melonslise.locks.common.capability.KeyRingInventory;
 import melonslise.locks.common.init.LocksItems;
 import melonslise.locks.common.item.LockItem;
 import net.minecraft.client.renderer.item.ClampedItemPropertyFunction;
@@ -22,6 +23,9 @@ public final class LocksItemModelsProperties
 			return stack.getCapability(ForgeCapabilities.ITEM_HANDLER)
 				.map(inv ->
 				{
+					// Evaluated every frame the ring is drawn: count without copying stacks.
+					if(inv instanceof KeyRingInventory ring)
+						return (float) ring.occupiedSlots() / ring.getSlots();
 					int keys = 0;
 					for(int a = 0; a < inv.getSlots(); ++a)
 						if(!inv.getStackInSlot(a).isEmpty())
