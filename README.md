@@ -17,7 +17,7 @@ This port preserves the original mod's license: **Attribution-NonCommercial 3.0 
 
 ## About This Port
 
-This NeoForge port follows Locks Reforged **1.8.2 for Forge 1.20.1**, including its Create vault locks, datapack command semantics and key-system fixes, the 1.8.1 door compatibility and the 1.8.0 generated-container work. It preserves the gameplay, content IDs and configuration while adapting storage, networking and enchantments to Minecraft 1.21.1. The loaders and network protocols are not interchangeable.
+This NeoForge port follows Locks Reforged **1.8.3 for Forge 1.20.1**, including its per-chest locks for converted Lootr chests, Create vault locks, datapack command semantics and key-system fixes, the 1.8.1 door compatibility and the 1.8.0 generated-container work. It preserves the gameplay, content IDs and configuration while adapting storage, networking and enchantments to Minecraft 1.21.1. The loaders and network protocols are not interchangeable.
 
 **Version:** `mod_version` in [`gradle.properties`](gradle.properties) | **Minecraft:** 1.21.1 | **NeoForge:** 21.1.248+ (21.1 series) | **Java:** 21
 

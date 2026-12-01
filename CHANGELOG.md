@@ -1,5 +1,14 @@
 # Locks Reforged Changelog
 
+## 1.8.3 — NeoForge 1.21.1
+
+Brings the NeoForge port to parity with Locks Reforged 1.8.3 for Forge 1.20.1.
+
+### Fixes
+
+- **Two Lootr chests side by side each get their own lock.** A vanilla double chest locked by world generation (or by hand) became two independent Lootr chests when Lootr converted it, but kept one lock spanning both, drawn on only one of them (`/locks info` listed it as a custom lock). Such a lock is now replaced by one lock per chest, with the same keys, combination, locked state, item and removal policy. Locks left this way by earlier versions are split the next time their chunk loads. Ordinary double chests in a Lootr pack still keep one joined lock.
+- *NeoForge*: the structure-loot fix in Forge 1.8.3 (lock picks and mechanisms missing from vanilla chest loot) does not apply here: this port has always added that loot through the `locks:inject` global loot modifier, which was re-checked at startup and after `/reload`.
+
 ## 1.8.2 — NeoForge 1.21.1
 
 Brings the NeoForge port to parity with Locks Reforged 1.8.2 for Forge 1.20.1: Create item vaults, datapack command semantics and a key-system audit. Behaviour, config keys and defaults, commands, messages and data ids match the Forge release; the notes marked *NeoForge* are 1.21.1 adaptations. Create is supported on its NeoForge 1.21.1 release line, 6.0.x, checked against the released 6.0.10 jar (Create 0.5.1 was never released for NeoForge 1.21.1).

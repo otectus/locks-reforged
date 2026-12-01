@@ -1,6 +1,24 @@
-# Locks Reforged 1.8.2 — validation status
+# Locks Reforged 1.8.3 — validation status
 
-This file describes the NeoForge 1.21.1 release. The first section covers the 1.8.2 parity port (Create vaults, datapack commands, key system), the second the 1.8.1 door-compatibility parity port, the third the 1.8.0 parity port; the sections after them are the 1.7.5 parity audit aligned to Forge 1.20.1 commit `51b7a7d`, which still apply. It supersedes the initial port's stale 1.8.0/1.7.4 status and the historical checklists.
+This file describes the NeoForge 1.21.1 release. The first section covers the 1.8.3 parity port (Lootr double chests), the second the 1.8.2 parity port (Create vaults, datapack commands, key system), the third the 1.8.1 door-compatibility parity port, the fourth the 1.8.0 parity port; the sections after them are the 1.7.5 parity audit aligned to Forge 1.20.1 commit `51b7a7d`, which still apply. It supersedes the initial port's stale 1.8.0/1.7.4 status and the historical checklists.
+
+## Lootr Double Chests: 1.8.3 parity with Forge 1.20.1
+
+Code: `common/compat/LootrChestLocks` (runtime) + `LootrChestSplit` (pure decision, `LootrChestSplitTest`), triggered from
+`mixin/ServerLevelMixin` and `LocksGameEvents#onChunkLoad`. Same logic as Forge; it reads `LocksLevelServices` and
+`ChunkLockData` instead of capabilities.
+
+- **Cause:** generation locks a vanilla double chest as one record over both halves. Lootr 1.11's block-entity ticker
+  later replaces each loot chest with its own Lootr chest (always `SINGLE`), and the record stayed over two independent
+  chests, drawn on one of them; `/locks info` classified it as `custom`.
+- **Fix:** a plain record over exactly two horizontal neighbours that are both chests, at least one from Lootr, and not a
+  joined pair, is replaced by one record per chest with a copy of the lock (same credential, combination, state, item,
+  origin and removal policy). Checked when a Lootr chest appears in a live level and when a chunk with such a record loads.
+- **Verified** on a production NeoForge 21.1.248 server with Lootr 1.21.1-1.11.38.127: a world saved by 1.8.2 with a
+  joined record over two converted chests was split on load; a double chest locked and converted under 1.8.3 was split
+  live; an ordinary vanilla double chest kept its one joined lock. The `locks:inject` loot modifier adds Locks items to
+  `minecraft:chests/simple_dungeon` at startup and after `/reload`.
+- [ ] Not yet run: a player client looking at the two lock models, picking one of them, and keys/rings on both.
 
 ## Create Vaults, Datapack Commands and Key System: 1.8.2 parity with Forge 1.20.1
 

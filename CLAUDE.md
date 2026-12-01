@@ -3,7 +3,7 @@
 ## Quick Reference
 - **Mod ID**: `locks`
 - **Package**: `melonslise.locks` (original author's package, NOT com.otectus)
-- **Version**: `mod_version` in `gradle.properties` (do not repeat it here); feature parity target is Locks Reforged 1.8.2 for Forge 1.20.1
+- **Version**: `mod_version` in `gradle.properties` (do not repeat it here); feature parity target is Locks Reforged 1.8.3 for Forge 1.20.1
 - **MC**: 1.21.1 | **NeoForge**: see `gradle.properties` `neoforge_version` | **Java**: 21
 - **Mappings**: Mojang official
 - **Build System**: ModDevGradle (version in `build.gradle` plugins block)
@@ -35,7 +35,7 @@ src/main/java/melonslise/locks/
   │   └── util/           — client utilities
   ├── common/
   │   ├── command/        — `/locks` (LocksCommands) and `/locks generation` diagnostics
-  │   ├── compat/         — Curios, Carry On, Respawning Structures adapters
+  │   ├── compat/         — Curios, Carry On, Respawning Structures adapters; LootrChestLocks splits a lock left over two chests Lootr made independent
   │   │                     (compat/door: door adapters, bindings, guards, lock service; compat/door/plan: pure planners over a CellView)
   │   │                     (compat/create: vault resolution, vault guard, crafter pairing commit; reflection only, no Create classes)
   │   ├── config/         — ModConfigSpec configs (server, common, client)
@@ -134,4 +134,4 @@ This mod was ported from Forge 1.20.1 (see `C:\Projects\locks-reforged`, git rem
 
 ## Parity audit
 
-See `docs/PARITY_AUDIT_1.7.5.md` for the 1.7.5 fixes, comparison coverage and validation; the 1.8.0, 1.8.1 (door compatibility) and 1.8.2 (Create vaults, commands, key system) parity work is in `CHANGELOG.md` and `KNOWN_ISSUES.md`, `docs/ADMINISTRATION.md` documents its commands and settings, and `docs/commands.md`, `docs/create-compatibility.md` and `docs/key-system.md` are the 1.8.2 references. Create hook targets were verified against the NeoForge Create 6.0.10 jar; recheck them in bytecode before widening `CreateCompatMixinPlugin`. Door-mod hook targets were verified against the NeoForge 1.21.1 release jars listed in `KNOWN_ISSUES.md`; recheck them in bytecode before widening a version gate in `DoorCompatMixinPlugin`. Read `KNOWN_ISSUES.md` before claiming runtime or legacy-world acceptance. Historical implementation specs describe their original releases, not current version/loader requirements.
+See `docs/PARITY_AUDIT_1.7.5.md` for the 1.7.5 fixes, comparison coverage and validation; the 1.8.0, 1.8.1 (door compatibility) 1.8.2 (Create vaults, commands, key system) and 1.8.3 (Lootr double chests) parity work is in `CHANGELOG.md` and `KNOWN_ISSUES.md`, `docs/ADMINISTRATION.md` documents its commands and settings, and `docs/commands.md`, `docs/create-compatibility.md` and `docs/key-system.md` are the 1.8.2 references. Create hook targets were verified against the NeoForge Create 6.0.10 jar; recheck them in bytecode before widening `CreateCompatMixinPlugin`. Door-mod hook targets were verified against the NeoForge 1.21.1 release jars listed in `KNOWN_ISSUES.md`; recheck them in bytecode before widening a version gate in `DoorCompatMixinPlugin`. Read `KNOWN_ISSUES.md` before claiming runtime or legacy-world acceptance. Historical implementation specs describe their original releases, not current version/loader requirements.

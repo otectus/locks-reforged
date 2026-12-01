@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import melonslise.locks.common.compat.LootrChestLocks;
 import melonslise.locks.common.compat.CarryOnCompat;
 import melonslise.locks.common.compat.CuriosHelper;
 import melonslise.locks.common.compat.door.DoorAdapter;
@@ -175,6 +176,7 @@ public final class LocksGameEvents
 		// Drop the steel snapshot so a stale state never leaks into the next world/server session.
 		NativeSteelPolicy.clear();
 		DoorBindingReconciler.clear();
+		LootrChestLocks.clear();
 	}
 
 	/**
@@ -246,6 +248,9 @@ public final class LocksGameEvents
 				if(!level.hasChunk(chX, chZ))
 					return;
 				LocksLevelServices.get(level).registerChunkStorage(ch, storage, false);
+				// A lock left over two chests that Lootr has since made independent is split, one lock per chest.
+				if(level instanceof ServerLevel serverLevel)
+					LootrChestLocks.requestChunk(serverLevel, storage);
 			});
 		}
 		// Generated containers: a freshly generated chunk is queued for its one-time pass, and any decision that was
@@ -277,6 +282,7 @@ public final class LocksGameEvents
 		GeneratedLockCoordinator.tick(e.getServer());
 		GeneratedLockDiagnostics.tick();
 		DoorBindingReconciler.tick(e.getServer());
+		LootrChestLocks.tick(e.getServer());
 		// Nothing should ever be left here between ticks; this only guards against a scope abandoned by a crash.
 		DoorOperationContext.clearThread();
 		CreateCraftingCommit.clearThread();
