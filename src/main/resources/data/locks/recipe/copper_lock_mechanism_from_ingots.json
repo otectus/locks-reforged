@@ -1,0 +1,25 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "SSS",
+    " I ",
+    "III"
+  ],
+  "key": {
+    "S": {
+      "item": "locks:spring"
+    },
+    "I": {
+      "tag": "c:ingots/copper"
+    }
+  },
+  "result": {
+    "id": "locks:copper_lock_mechanism"
+  },
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:tag_empty",
+      "tag": "c:nuggets/copper"
+    }
+  ]
+}

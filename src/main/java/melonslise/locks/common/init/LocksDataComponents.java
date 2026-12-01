@@ -39,7 +39,7 @@ public final class LocksDataComponents
 		COMPONENTS.registerComponentType("owner", builder -> builder.persistent(UUIDUtil.CODEC).networkSynchronized(UUIDUtil.STREAM_CODEC));
 
 	// Replaces "Strength". Migration-only: the registry is the source of truth for a pick's strength as of 1.7.3,
-	// so 1.8.0 code reads this component and never writes it.
+	// so NeoForge code reads this component and never writes it.
 	public static final DeferredHolder<DataComponentType<?>, DataComponentType<Float>> LEGACY_PICK_STRENGTH =
 		COMPONENTS.registerComponentType("legacy_pick_strength", builder -> builder.persistent(Codec.FLOAT).networkSynchronized(ByteBufCodecs.FLOAT));
 

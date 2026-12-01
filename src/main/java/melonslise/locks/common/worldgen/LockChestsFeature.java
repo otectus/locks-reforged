@@ -3,6 +3,10 @@ package melonslise.locks.common.worldgen;
 import com.mojang.serialization.Codec;
 
 import melonslise.locks.common.storage.ChunkLockData;
+import melonslise.locks.common.storage.LocksLevelServices;
+import melonslise.locks.common.util.LocksThreadUtil;
+import net.minecraft.world.level.chunk.ImposterProtoChunk;
+import net.minecraft.world.level.chunk.LevelChunk;
 import melonslise.locks.common.util.Lockable;
 import melonslise.locks.common.util.LocksUtil;
 import net.minecraft.core.BlockPos;
@@ -46,6 +50,13 @@ public class LockChestsFeature extends Feature<NoneFeatureConfiguration>
 			// safe from a worldgen worker thread.
 			ChunkAccess access = world.getChunk(x, z);
 			ChunkLockData.add(access, lkb);
+			// An already-full neighbour will not fire ChunkEvent.Load again after this feature. Its
+			// attachment delegates correctly, but its loaded index and watchers still need registration.
+			LevelChunk full = access instanceof ImposterProtoChunk imposter ? imposter.getWrapped()
+				: access instanceof LevelChunk chunk ? chunk : null;
+			if(full != null)
+				LocksThreadUtil.runOnServerThread(world.getLevel().getServer(), () ->
+					LocksLevelServices.get(world.getLevel()).registerChunkStorage(full, ChunkLockData.get(full), true));
 			return false;
 		});
 		return true;

@@ -82,7 +82,7 @@ public class Lockable extends Observable implements Observer
 
 	public static final String KEY_BB = "Bb", KEY_LOCK = "Lock", KEY_TRANSFORM = "Transform", KEY_STACK = "Stack", KEY_ID = "Id", KEY_VERSION = "Version";
 
-	// Storage format version. Absent means a pre-1.8.0 (Forge 1.20.1) entry whose Stack is still in the old
+	// Storage format version. Absent means a legacy Forge 1.20.1 entry whose Stack is still in the old
 	// {id, Count, tag} shape -- see LegacyChunkMigration.
 	public static final int VERSION = 1;
 
@@ -91,7 +91,7 @@ public class Lockable extends Observable implements Observer
 		int trIdx = nbt.getByte(KEY_TRANSFORM) & 0xFF;
 		Transform[] transforms = Transform.values();
 		Transform tr = trIdx < transforms.length ? transforms[trIdx] : transforms[0];
-		return new Lockable(Cuboid6i.fromNbt(nbt.getCompound(KEY_BB)), Lock.fromNbt(nbt.getCompound(KEY_LOCK)), tr, ItemStack.parseOptional(provider, nbt.getCompound(KEY_STACK)), nbt.getInt(KEY_ID));
+		return new Lockable(Cuboid6i.fromNbt(nbt.getCompound(KEY_BB)), Lock.fromNbt(nbt.getCompound(KEY_LOCK)), tr, ItemStack.parseOptional(provider, melonslise.locks.common.migration.LegacyStacks.fix(nbt.getCompound(KEY_STACK))), nbt.getInt(KEY_ID));
 	}
 
 	public static CompoundTag toNbt(HolderLookup.Provider provider, Lockable lkb)

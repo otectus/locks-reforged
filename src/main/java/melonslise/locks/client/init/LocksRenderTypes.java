@@ -14,7 +14,7 @@ import net.neoforged.api.distmarker.OnlyIn;
 @OnlyIn(Dist.CLIENT)
 public final class LocksRenderTypes extends RenderType
 {
-	// FIXME this still has depth for some reason. As suggested we could try to create a custom DepthTestState which clears GL_DEPTH_BUFFER_BIT on setup, but thats not possible without AT or reflect...
+	// Selection overlays ignore depth and write only color; preserve the scene depth buffer.
 	public static final RenderType OVERLAY_LINES = RenderType.create(Locks.ID + ".overlay_lines", DefaultVertexFormat.POSITION_COLOR_NORMAL, VertexFormat.Mode.LINES, 256, false, false, RenderType.CompositeState.builder()
 		.setLineState(new RenderStateShard.LineStateShard(OptionalDouble.empty()))
 		.setLayeringState(RenderStateShard.VIEW_OFFSET_Z_LAYERING)

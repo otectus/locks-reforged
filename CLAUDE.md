@@ -3,7 +3,7 @@
 ## Quick Reference
 - **Mod ID**: `locks`
 - **Package**: `melonslise.locks` (original author's package, NOT com.otectus)
-- **Version**: see `gradle.properties`
+- **Version**: 1.7.5 (matches Forge 1.20.1 `51b7a7d`; source of truth: `gradle.properties`)
 - **MC**: 1.21.1 | **NeoForge**: see `gradle.properties` `neoforge_version` | **Java**: 21
 - **Mappings**: Mojang official
 - **Build System**: ModDevGradle (version in `build.gradle` plugins block)
@@ -14,7 +14,7 @@
 Universal lock system for Minecraft. Locks can be dynamically attached to multiple blocks (including modded blocks). Features lock picking mechanic, keyring, master keys, and villager trades.
 
 ## Build
-- `./gradlew build` — full build (output: build/libs/)
+- `./gradlew build -PrequireCarryOn=true` — release build with the vendored Carry On adapter (output: build/libs/)
 - `./gradlew compileJava` — compile-only
 - `./gradlew runClient` — launch dev client
 - `./gradlew runServer` — launch dev dedicated server
@@ -49,12 +49,12 @@ src/main/java/melonslise/locks/
   │   ├── util/           — Lock, Lockable, geometry, policy base classes
   │   └── worldgen/       — features and placements
   └── mixin/ (no client mixins; the 1.20.1 `LevelRendererMixin` was replaced by `RenderLevelStageEvent`)
-      ├── (9 common mixins: ChestBlock, DoorBlock, Explosion, Hopper, Level, Piston, PistonStructureResolver, ServerLevel, StructureTemplate)
+      ├── (12 common mixins: ChestBlock, DoorBlock, Explosion, Hopper, Level, Piston, PistonStructureResolver, ServerLevel, StructureTemplate, EnchantmentHelper, EnchantedBookTrade, VillagerTradingManager accessor)
       └── carryon/ (3 mixins + plugin, compiled only when libs/carryon-neoforge-*.jar is present)
 src/main/resources/
   ├── META-INF/neoforge.mods.toml
   ├── META-INF/accesstransformer.cfg  — 3 entries (GameRenderer.getFov, PistonStructureResolver.level, PistonStructureResolver.startPos)
-  ├── locks.mixins.json               — 9 common mixins; the ONLY manifest the build packages
+  ├── locks.mixins.json               — 12 common mixins; the ONLY manifest the build packages
   ├── locks_carryon.mixins.json       — optional, present only when Carry On jar is vendored
   └── assets/locks/, data/locks/
       ├── recipe/
@@ -74,7 +74,7 @@ docs/LOCKS_REFORGED_NEOFORGE_PORT.md — reference spec the port followed
 
 ## Key Dependencies
 - **Curios** (`curios_version` from `gradle.properties`) — optional, keyring as curio slot (compileOnly API + runtimeOnly)
-- **Carry On** — optional, enabled by vendoring `libs/carryon-neoforge-*.jar` (git-ignored); targets confirmed against 2.2.6; runtime QA pending (compat mixins and `locks_carryon.mixins.json` added via `processResources` placeholder when jar present)
+- **Carry On** — optional, enabled by vendoring `libs/carryon-neoforge-*.jar` (git-ignored); targets confirmed against 2.2.6; pickup/placement gameplay QA pending (compat mixins and `locks_carryon.mixins.json` added via `processResources` placeholder when jar present)
 - **Respawning Structures** — reflection-only, gated on `ModList.isLoaded`
 
 ## Porting Context
@@ -90,7 +90,7 @@ This mod was ported from Forge 1.20.1 (see `C:\Projects\locks-reforged`, git rem
 - **Player selection**: non-serialized entity attachment
 - **Item state**: **DataComponents** only (`LocksDataComponents`), accessed exclusively through `LocksItemData`; legacy NBT (`minecraft:custom_data`) is read by migration path and never written
 - **Enchantments**: data-driven JSON under `data/locks/enchantment/` (12 total, 7 lock-side, 5 pick-side) with `LocksEnchantments` holding `ResourceKey`s
-- **Networking**: `CustomPacketPayload` records registered in `LocksNetwork` (protocol version string hardcoded there)
+- **Networking**: `CustomPacketPayload` records registered in `LocksNetwork` (NeoForge protocol 5; server/menu request sequencing is independent of Forge protocol 4)
 - **Loot injection**: global loot modifier `locks:inject` via `LocksLootModifier` (replaces event-based 1.20.1 approach)
 - **Container blocking**: high-priority `Capabilities.ItemHandler.BLOCK` provider in `LockedContainerCapability` plus hopper mixin
 - **Recipe conditions**: `neoforge:conditions` with `MapCodec` in `LocksConditions`; steel gate is `locks:steel` condition
@@ -101,3 +101,7 @@ This mod was ported from Forge 1.20.1 (see `C:\Projects\locks-reforged`, git rem
 - **Data generation**: `./gradlew runData` with `src/generated/resources/`
 - **Tests**: `./gradlew test` runs under ModDevGradle's `unitTest` launch which bootstraps game and mod registries (so tests may build `ItemStack`s), but **NOT** datapack registries (enchantments, loot tables) — say this precisely; no GameTests
 - **Tooling note**: `C:\Projects\.mcmod-tools\modmap.py` and `check_mod.py` assume Forge 1.20.1 layouts and do not work correctly on this project; no MODMAP.md is kept
+
+## Parity audit
+
+See `docs/PARITY_AUDIT_1.7.5.md` for fixes, comparison coverage and validation. Read `KNOWN_ISSUES.md` before claiming runtime or legacy-world acceptance. Historical implementation specs describe their original releases, not current version/loader requirements.

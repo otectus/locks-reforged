@@ -47,6 +47,10 @@ public final class LegacyStacks
 	/** Returns the tag unchanged when there is nothing to do, so callers can use it unconditionally. */
 	public static CompoundTag fix(DataFixer fixer, CompoundTag stack, int fromVersion, int toVersion)
 	{
+		if(stack.contains("count", Tag.TAG_ANY_NUMERIC) || stack.contains("components", Tag.TAG_COMPOUND))
+			return stack;
+		if(stack.contains("Count", Tag.TAG_BYTE) && !stack.contains("components", Tag.TAG_COMPOUND))
+			fromVersion = DATA_VERSION_1_20_1;
 		if(stack.isEmpty() || fromVersion <= 0 || fromVersion >= toVersion)
 			return stack;
 		Dynamic<Tag> fixed = fixer.update(References.ITEM_STACK, new Dynamic<>(NbtOps.INSTANCE, stack), fromVersion, toVersion);

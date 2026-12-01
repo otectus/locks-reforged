@@ -41,6 +41,13 @@ public record KeyRingContents(List<ItemStack> slots)
 		return new KeyRingContents(slots);
 	}
 
+	/** Never expose mutable ItemStacks from the component, including through the record accessor. */
+	@Override
+	public List<ItemStack> slots()
+	{
+		return this.slots.stream().map(ItemStack::copy).toList();
+	}
+
 	public int size()
 	{
 		return this.slots.size();

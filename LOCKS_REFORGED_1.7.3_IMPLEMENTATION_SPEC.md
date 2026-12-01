@@ -1,5 +1,7 @@
 # Locks Reforged 1.7.3 Implementation Specification
 
+> Historical reference. This document records the original proposal/release and retains its historical Forge APIs, versions and unchecked acceptance plan. The current NeoForge 1.21.1 release is **1.7.5**, aligned to Forge 1.20.1 commit `51b7a7d`. The original proposed 1.8.0 label is superseded. Use [PORTING_NOTES.md](PORTING_NOTES.md) and [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for current implementation and validation status.
+
 ## Lock picks use durability instead of a random break chance
 
 **Target repository:** [otectus/locks-reforged](https://github.com/otectus/locks-reforged)  

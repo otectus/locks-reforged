@@ -109,7 +109,7 @@ public final class LocksClientUtil
 		RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
 	}
 
-	public static void texture(PoseStack mtx, float x, float y, int u, int v, int width, int height, int texWidth, int texHeight, float alpha) // FIXME Cant batch like the others? Why? ;-;
+	public static void texture(PoseStack mtx, float x, float y, int u, int v, int width, int height, int texWidth, int texHeight, float alpha)
 	{
 		Matrix4f last = mtx.last().pose();
 		float f = 1f / texWidth;
@@ -171,14 +171,7 @@ public final class LocksClientUtil
 		return start + (end - start) * progress;
 	}
 
-	/*
-	 * Make 2d bezier??
-	 * Implement 2d cubic bezier function
-	 * https://stackoverflow.com/questions/11696736/recreating-css3-transitions-cubic-bezier-curve
-	 * https://math.stackexchange.com/questions/26846/is-there-an-explicit-form-for-cubic-b%C3%A9zier-curves
-	 * https://www.gamedev.net/forums/topic/572263-bezier-curve-for-animation/
-	 * https://math.stackexchange.com/questions/2571471/understanding-of-cubic-b%C3%A9zier-curves-in-one-dimension
-	 */
+	// Cubic interpolation for the one-dimensional lock swing curve.
 	public static float cubicBezier1d(float anchor1, float anchor2, float progress)
 	{
 		float omp = 1f - progress;

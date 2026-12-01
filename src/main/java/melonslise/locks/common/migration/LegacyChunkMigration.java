@@ -20,7 +20,7 @@ import net.neoforged.neoforge.event.level.ChunkDataEvent;
 import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
 /*
- * Reads pre-1.8.0 (Forge 1.20.1) chunk lockables and republishes them as the locks:lockable_storage attachment.
+ * Reads legacy Forge 1.20.1 chunk lockables and republishes them as the locks:lockable_storage attachment.
  *
  * Forge stored chunk capabilities in a "ForgeCaps" compound inside the chunk tag, keyed by the ResourceLocation the
  * capability provider was registered under -- for this mod "locks:lockable_storage", whose value is the ListTag that
@@ -45,7 +45,7 @@ public final class LegacyChunkMigration
 	public static void onChunkDataLoad(ChunkDataEvent.Load event)
 	{
 		ChunkAccess chunk = event.getChunk();
-		// Idempotent: a chunk already saved by 1.8.0 carries the attachment and must never be re-read from ForgeCaps.
+		// Idempotent: a chunk already saved by the NeoForge port carries the attachment and must never be re-read from ForgeCaps.
 		if(chunk.hasData(LocksAttachments.LOCKABLE_STORAGE.get()))
 			return;
 

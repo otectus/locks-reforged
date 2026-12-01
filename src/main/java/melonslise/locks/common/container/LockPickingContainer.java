@@ -22,6 +22,7 @@ import melonslise.locks.common.util.Lockable;
 import melonslise.locks.common.util.LocksUtil;
 import melonslise.locks.common.util.ShockingHelper;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -70,6 +71,10 @@ public class LockPickingContainer extends AbstractContainerMenu
 	public final Lockable lockable;
 
 	public final Vec3 pos;
+	public final ResourceKey<Level> dimension;
+	public final int targetId;
+	protected int lastSequence;
+	protected TryPinResultPayload lastResult;
 
 	public final int shocking, sturdy, complexity;
 
@@ -82,6 +87,8 @@ public class LockPickingContainer extends AbstractContainerMenu
 		this.hand = hand;
 		this.mode = mode;
 		this.lockable = lkb;
+		this.dimension = player.level().dimension();
+		this.targetId = lkb.id;
 
 		Lockable.State state = lkb.getLockState(player.level());
 		this.pos = state == null ? lkb.bb.center() : state.pos;
@@ -125,7 +132,44 @@ public class LockPickingContainer extends AbstractContainerMenu
 			player.distanceToSqr(this.pos),
 			this.mode == LockPickingMode.ITEM_BACKED && this.isValidPick(player.getItemInHand(this.hand)),
 			player.getItemInHand(this.hand).isEmpty(),
-			LocksServerConfig.ALLOW_ITEMLESS_LOCK_PICKING.get());
+			LocksServerConfig.ALLOW_ITEMLESS_LOCK_PICKING.get(),
+			player.level().dimension().equals(this.dimension),
+			this.isTargetCanonical(player.level()));
+	}
+
+	// The live record under this session's id, or null if it is gone or is no longer the instance the menu was
+	// opened against. Client-side there is no authority to re-resolve against, so the client's own copy stands.
+	protected Lockable resolveTarget(Level level)
+	{
+		if(level.isClientSide)
+			return this.lockable;
+		LockableHandler handler = LocksLevelServices.get(level);
+		if(handler == null)
+			return null;
+		Lockable current = handler.getLoaded().get(this.targetId);
+		if(current == handler.getLoaded().defaultReturnValue() || current != this.lockable)
+			return null;
+		return current;
+	}
+
+	protected boolean isTargetCanonical(Level level)
+	{
+		return this.resolveTarget(level) != null;
+	}
+
+	// Ends a session whose target or dimension no longer checks out, telling the client why before it goes.
+	protected void terminate()
+	{
+		this.sendResult(this.lastSequence, -1, this.currIndex, false, false, true);
+		if(this.player instanceof ServerPlayer sp)
+			sp.closeContainer();
+	}
+
+	protected void sendResult(int sequence, int pin, int progress, boolean correct, boolean reset, boolean terminal)
+	{
+		TryPinResultPayload pkt = new TryPinResultPayload(this.containerId, sequence, pin, progress, correct, reset, terminal);
+		this.lastResult = pkt;
+		LocksSync.sendTo((ServerPlayer) this.player, pkt);
 	}
 
 	@Override
@@ -145,8 +189,35 @@ public class LockPickingContainer extends AbstractContainerMenu
 	}
 
 	// SERVER ONLY
-	public void tryPin(int currPin)
+	public void tryPin(int currPin, int containerId, int sequence)
 	{
+		// A result may only ever be applied to the request that produced it, so the request must name this menu...
+		if(containerId != this.containerId)
+			return;
+		// ...and must advance. A duplicate replays the previous verdict verbatim: no second pin, no second wear.
+		if(sequence <= this.lastSequence)
+		{
+			if(this.lastResult != null && sequence == this.lastSequence)
+				LocksSync.sendTo((ServerPlayer) this.player, this.lastResult);
+			return;
+		}
+		Level level = this.player.level();
+		if(!level.dimension().equals(this.dimension))
+		{
+			this.terminate();
+			return;
+		}
+		// Re-resolve the record from the level's handler before touching it: the lockable this menu holds may
+		// have been removed (block broken, chunk unloaded, carried away) since the session opened.
+		Lockable target = this.resolveTarget(level);
+		if(target == null)
+		{
+			this.terminate();
+			return;
+		}
+		if(!this.canAttempt(this.player) || currPin < 0 || currPin >= target.lock.getLength())
+			return;
+		this.lastSequence = sequence;
 		if(this.isOpen())
 			return;
 		boolean correct = this.lockable.lock.checkPin(this.currIndex, currPin);
@@ -159,6 +230,11 @@ public class LockPickingContainer extends AbstractContainerMenu
 			++this.currIndex;
 		if(LockPickingPolicy.resetsProgress(outcome))
 			this.reset();
+		// The unlock is committed here, on the pin that finishes the combination, against the record just
+		// re-resolved above — not in removed(), where the target may no longer exist or may no longer be ours.
+		boolean opened = this.isOpen();
+		if(opened && target.lock.isLocked())
+			this.commitUnlock(target);
 
 		if(correct)
 			this.player.level().playSound(null, this.pos.x, this.pos.y, this.pos.z, LocksSoundEvents.PIN_MATCH.get(), SoundSource.BLOCKS, 1f, 1f);
@@ -181,19 +257,24 @@ public class LockPickingContainer extends AbstractContainerMenu
 				this.player.level().playSound(null, this.pos.x, this.pos.y, this.pos.z, LocksSoundEvents.PIN_FAIL.get(), SoundSource.BLOCKS, failVolume, 1f);
 			}
 		}
-		// The client picks its animation from the menu mode, so the payload stays two plain booleans.
-		if(this.player instanceof ServerPlayer serverPlayer)
-			LocksSync.sendTo(serverPlayer, new TryPinResultPayload(correct, LockPickingPolicy.resetsProgress(outcome)));
+		// The client picks its animation from the menu mode; the packet carries the session identity and the
+		// server's own progress so the client never has to infer either.
+		this.sendResult(sequence, currPin, this.currIndex, correct, LockPickingPolicy.resetsProgress(outcome), opened);
+	}
+
+	protected void commitUnlock(Lockable target)
+	{
+		LocksUtil.setLocked(this.player.level(), target, false, this.player);
+		// null, not player: this runs on the server, where passing the player would EXCLUDE them from the sound.
+		this.player.level().playSound(null, this.pos.x, this.pos.y, this.pos.z, LocksSoundEvents.LOCK_OPEN.get(), SoundSource.BLOCKS, 1f, 1f);
+		LocksUtil.resolveLootTables(this.player.level(), target, this.player);
 	}
 
 	// Client-side pin bookkeeping, driven by TryPinResultPayload. The screen animation is the payload handler's
 	// job (LocksClientPayloadHandler), so nothing client-only is named here.
-	public void handlePin(boolean correct, boolean reset)
+	public void handlePin(int progress)
 	{
-		if(correct)
-			++this.currIndex;
-		if(reset)
-			this.reset();
+		this.currIndex = progress;
 	}
 
 	// Spends pick durability for one wrong pin and reports whether that finished the pick. Replaces the
@@ -264,18 +345,10 @@ public class LockPickingContainer extends AbstractContainerMenu
 	public void removed(Player player)
 	{
 		super.removed(player);
-		// Server-only: completion is judged against the server currIndex, so a client cannot forge it.
-		if(player.level().isClientSide)
-			return;
-		if(!this.isOpen() || !this.lockable.lock.isLocked())
-			return;
-		// Explicit target, never a toggle — a finished pick must never re-lock because state moved underneath it.
-		// Deliberately not re-checking canAttempt here: the pins are already solved, and an item landing in the
-		// hand on the closing tick should not swallow the result.
-		LocksUtil.setLocked(player.level(), this.lockable, false, player);
-		// null, not player: this runs on the server, where passing the player would EXCLUDE them from the sound.
-		this.player.level().playSound(null, this.pos.x, this.pos.y, this.pos.z, LocksSoundEvents.LOCK_OPEN.get(), SoundSource.BLOCKS, 1f, 1f);
-		LocksUtil.resolveLootTables(this.player.level(), this.lockable, this.player);
+		// Nothing but session bookkeeping happens here now. The unlock is committed in tryPin, on the pin that
+		// finishes the combination and against the record re-resolved there, so closing the screen can neither
+		// open a lock the session no longer owns nor be raced by the record disappearing first.
+		this.lastResult = null;
 	}
 
 	public static final IContainerFactory<LockPickingContainer> FACTORY = (id, inv, buf) ->

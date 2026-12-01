@@ -32,7 +32,7 @@ public class KeyRingContainer extends AbstractContainerMenu
 			this.player = player;
 		}
 
-		// TODO PITCH
+		// Keep the original fixed key-ring pitch.
 		@Override
 		public void set(ItemStack stack)
 		{
@@ -102,9 +102,75 @@ public class KeyRingContainer extends AbstractContainerMenu
 		if(stack1.isEmpty())
 			slot.set(ItemStack.EMPTY);
 		else
-			slot.setChanged();
+			slot.set(stack1);
 		return stack;
 	}
+
+	// Commit slot copies when shift-click merges into an occupied ring slot.
+	@Override
+	protected boolean moveItemStackTo(ItemStack p_38904_, int p_38905_, int p_38906_, boolean p_38907_) {
+        boolean flag = false;
+        int i = p_38905_;
+        if (p_38907_) {
+            i = p_38906_ - 1;
+        }
+
+        if (p_38904_.isStackable()) {
+            while (!p_38904_.isEmpty() && (p_38907_ ? i >= p_38905_ : i < p_38906_)) {
+                Slot slot = this.slots.get(i);
+                ItemStack itemstack = slot.getItem();
+                if (!itemstack.isEmpty() && slot.mayPlace(p_38904_) && ItemStack.isSameItemSameComponents(p_38904_, itemstack)) {
+                    int j = itemstack.getCount() + p_38904_.getCount();
+                    int k = slot.getMaxStackSize(itemstack);
+                    if (j <= k) {
+                        p_38904_.setCount(0);
+                        itemstack.setCount(j);
+                        slot.set(itemstack);
+                        flag = true;
+                    } else if (itemstack.getCount() < k) {
+                        p_38904_.shrink(k - itemstack.getCount());
+                        itemstack.setCount(k);
+                        slot.set(itemstack);
+                        flag = true;
+                    }
+                }
+
+                if (p_38907_) {
+                    i--;
+                } else {
+                    i++;
+                }
+            }
+        }
+
+        if (!p_38904_.isEmpty()) {
+            if (p_38907_) {
+                i = p_38906_ - 1;
+            } else {
+                i = p_38905_;
+            }
+
+            while (p_38907_ ? i >= p_38905_ : i < p_38906_) {
+                Slot slot1 = this.slots.get(i);
+                ItemStack itemstack1 = slot1.getItem();
+                if (itemstack1.isEmpty() && slot1.mayPlace(p_38904_)) {
+                    int l = slot1.getMaxStackSize(p_38904_);
+                    slot1.setByPlayer(p_38904_.split(Math.min(p_38904_.getCount(), l)));
+                    slot1.setChanged();
+                    flag = true;
+                    break;
+                }
+
+                if (p_38907_) {
+                    i--;
+                } else {
+                    i++;
+                }
+            }
+        }
+
+        return flag;
+    }
 
 	public static final IContainerFactory<KeyRingContainer> FACTORY = (id, inv, buffer) ->
 	{

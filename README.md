@@ -1,6 +1,6 @@
 # Locks Reforged
 
-An unofficial port of the **Locks** mod by [Melonslise](https://github.com/Melonslise) to **Minecraft Forge 1.20.1**.
+An unofficial port of the **Locks** mod by [Melonslise](https://github.com/Melonslise) to **Minecraft 1.21.1 on NeoForge**.
 
 > Locks is a small, but unique Minecraft mod that introduces flexible and universal locks which can be dynamically attached to multiple blocks of any kind, including other mods, a fun lock picking mechanic as well as lots of other little, but useful tools and utilities.
 
@@ -11,15 +11,15 @@ An unofficial port of the **Locks** mod by [Melonslise](https://github.com/Melon
 - **CurseForge:** [curseforge.com/projects/locks](https://minecraft.curseforge.com/projects/locks)
 - **Textures:** Hoonts, Artsy (ydgy) from the RLCraft community
 - **Sounds:** [freesound.org](https://freesound.org)
-- **Coding help:** Diesieben07, Choonster, Gigaherz, Tterrag, McJty, and many others from the MMD community (see `mods.toml` for full credits)
+- **Coding help:** Diesieben07, Choonster, Gigaherz, Tterrag, McJty, and many others from the MMD community (see `META-INF/neoforge.mods.toml` for full credits)
 
 This port preserves the original mod's license: **Attribution-NonCommercial 3.0 Unported (CC BY-NC 3.0)**.
 
 ## About This Port
 
-The original Locks mod was built for Minecraft 1.16.5 (Forge 36.x). This port updates it to Minecraft 1.20.1 (Forge 47.x) while preserving all original gameplay mechanics, item IDs, config keys, and network protocol.
+This NeoForge port follows Locks Reforged **1.7.5 for Forge 1.20.1** (reference commit `51b7a7d`). It preserves the gameplay, content IDs and configuration while adapting storage, networking and enchantments to Minecraft 1.21.1. The loaders and network protocols are not interchangeable.
 
-**Version:** 1.7.3 | **Minecraft:** 1.20.1 | **Forge:** 47.2.0+ | **Java:** 17
+**Version:** 1.7.5 | **Minecraft:** 1.21.1 | **NeoForge:** 21.1.248+ (21.1 series) | **Java:** 21
 
 ## Features
 
@@ -37,11 +37,11 @@ All lock and lock pick types are defined via JSON files, making it easy to add c
 | **Keys** | Key Blank, Key, Master Key, Key Ring |
 | **Lock Picks** | Wood, Bobby Pin (copper), Iron, Steel, Gold, Diamond, Netherite (+ custom) |
 | **Components** | Spring, Wood/Copper/Iron/Steel Lock Mechanisms |
-| **Materials** | Steel Ingot, Steel Nugget, Steel Ore, Deepslate Steel Ore (native fallback; populate `forge:ingots/steel` / `forge:nuggets/steel` / `forge:ores/steel`) |
+| **Materials** | Steel Ingot, Steel Nugget, Steel Ore, Deepslate Steel Ore (native fallback; populate `c:ingots/steel` / `c:nuggets/steel` / `c:ores/steel`) |
 
 > **Steel — native fallback that defers to your modpack.** Locks Reforged ships its own steel material so the steel tier is fully craftable in a locks-only install: blast an iron ingot or smelt steel ore into a Steel Ingot, plus ingot↔nugget conversions. Native Steel Ore generates uncommonly underground in ordinary Overworld biomes.
 >
-> Because the material lives in the standard **`forge:ingots/steel`, `forge:nuggets/steel`, `forge:ores/steel`** tags, steel from other mods (Create, Immersive Engineering, Mekanism, Thermal, …) works interchangeably in every Locks recipe. When your pack already has a steel economy, Locks **detects it and steps aside** — it stops generating its ore and stops offering redundant steel-production recipes, letting the other mod (or a unification mod) own steel. Detection inspects the *members* of the steel tags and ignores Locks' own entries, so its ingot never masks a real external provider. Each form is handled independently: a mod that adds steel ingots but no nuggets still gets Locks' nugget as a missing-form fallback.
+> Because the material lives in the standard **`c:ingots/steel`, `c:nuggets/steel`, `c:ores/steel`** tags, steel from other mods (Create, Immersive Engineering, Mekanism, Thermal, …) works interchangeably in every Locks recipe. When your pack already has a steel economy, Locks **detects it and steps aside** — it stops generating its ore and stops offering redundant steel-production recipes, letting the other mod (or a unification mod) own steel. Detection inspects the *members* of the steel tags and ignores Locks' own entries, so its ingot never masks a real external provider. Each form is handled independently: a mod that adds steel ingots but no nuggets still gets Locks' nugget as a missing-form fallback.
 >
 > **The native blocks and items stay registered under stable IDs in every mode** — existing worlds and stacks always remain valid; only *acquisition* (ore generation, production recipes, creative-tab presentation) is toggled. Disabled native steel is still obtainable via `/give` for recovery.
 >
@@ -50,7 +50,7 @@ All lock and lock pick types are defined via JSON files, making it easy to add c
 > - `FORCE_NATIVE` — keep Locks' native steel recipes and ore generation on even alongside an external provider.
 > - `EXTERNAL_ONLY` — never enable native acquisition or generation, even if the steel tags are empty (a warning names any missing form).
 >
-> Changing the mode may need a `/reload` (recipes) and a world reload (ore generation). Locks never hardcodes a specific mod's item — everything keys off the Forge tags. **Modpack authors:** if your chosen steel mod does *not* register its steel into `forge:ingots/steel` / `forge:nuggets/steel` / `forge:ores/steel`, add a small datapack tag entry so Locks can see it (or set `FORCE_NATIVE` / `EXTERNAL_ONLY` to decide explicitly).
+> Changing the mode may need a `/reload` (recipes) and a world reload (ore generation). Locks never hardcodes a specific mod's item — everything keys off the common tags. **Modpack authors:** if your chosen steel mod does *not* register its steel into `c:ingots/steel` / `c:nuggets/steel` / `c:ores/steel`, add a small datapack tag entry so Locks can see it (or set `FORCE_NATIVE` / `EXTERNAL_ONLY` to decide explicitly).
 
 ### Keys and Key Pairing
 
@@ -87,7 +87,7 @@ An interactive lock picking mechanic with a pin-matching system. Each lock has a
 | Diamond | 384 | 12 | 32 |
 | Netherite | 768 | 24 | 32 |
 
-A guess that is off by exactly one pin costs about a third as much (never less than 1). Because picks are now damageable tools they stack to one, and Mending or an anvil-applied Unbreaking work on every tier. `strength` no longer affects breakage at all — it decides only which locks a pick may attempt in the first place (the Complexity gate).
+A guess that is off by exactly one pin costs about a third as much (never less than 1). Pristine picks stack to 64. The first durability loss splits off one active pick and returns the pristine remainder to your inventory (or drops it if full). Only that pick wears down or breaks. A worn pick stacks again after repair. Mending and anvil-applied Unbreaking work on every tier; an enchanted book cannot enchant a stack of multiple picks. `strength` no longer affects breakage at all — it decides only which locks a pick may attempt in the first place (the Complexity gate).
 
 **Itemless lock picking** is available as an opt-in server option. With `Allow Itemless Lock Picking = true`, right-clicking a locked block with an empty main hand plays the same pin minigame with no lock pick at all. Itemless attempts never consume or damage an item and are never blocked by Complexity, but a wrong pin drops every solved pin, so the minigame keeps a real failure cost. Physical lock picks are unchanged and always take precedence — as do a matching key, key ring, Curios ring, or Awareness ownership, so an empty hand never forces you into the minigame when you could simply open the lock.
 
@@ -226,7 +226,7 @@ Only fields present in the override are changed; omitted fields keep their defau
 
 A lock's `pick_wear` **can** be overridden this way, because it is read fresh on every wrong pin. A lock pick's `durability` **cannot** — it is baked into the item when it is registered at startup, long before any datapack loads, so a `durability` key here is ignored with a warning in the log. Set pick durability in `config/locks/lockpick_types/<name>.json` instead, which is read before registration.
 
-> **Note:** Stat overrides cannot create new items — they can only modify items that were already registered at startup. Existing items in the world that have already had their stats baked into NBT (e.g., a lock whose length was written on first placement) will retain their original values.
+> **Note:** Stat overrides cannot create new items — they can only modify items that were already registered at startup. Existing items in the world that have already had their stats baked into data components (e.g., a lock whose length was written on first placement) will retain their original values.
 
 ## Configuration
 
@@ -234,7 +234,7 @@ A lock's `pick_wear` **can** be overridden this way, because it is read fresh on
 - **Lock Generation Chance** -- Chance (0.0–1.0) that a generated chest receives a lock. Default 1.0 (every chest); lower it to skip some
 - **Generation Enchant Chance** -- Probability of generated locks being enchanted (default: 40%)
 - **Generated Locks & Generated Lock Chances** -- Which locks generate and their relative weights (used when Loot-Scaled Locks is disabled)
-- **Randomize Loaded Locks** -- Whether to randomize lock combinations when loading them from structure files
+- **Randomize Loaded Locks** -- Whether structure placement also randomizes the lock tier and key credential; each placement always gets an independent combination
 - **Loot-Scaled Locks** -- When enabled (default), lock tier is chosen from a chest's loot value instead of random weights. Configurable item value formula with rarity multipliers, enchantment bonuses, per-tier value thresholds (**Loot Value Tiers**), sub-linear stack count scaling, and per-item value overrides. Chests below the lowest tier threshold receive **no lock**
 - **Lock Stats & Lockpick Stats** -- Override built-in lock and lock pick stats without datapacks (set any value to -1 to keep the JSON default). Includes each lock's **Pick Wear**, the durability a wrong pin costs a lock pick. Pick durability is not here — it is fixed at registration; set it in `config/locks/lockpick_types/`
 
@@ -304,43 +304,47 @@ Now a chest worth ~95 gets a **diamond** lock, one worth ~160 gets **netherite**
 
 ## Building from Source
 
-**Requirements:** JDK 17
+**Requirements:** JDK 21
 
 ```bash
 # Clone the repository
 git clone <repo-url>
 cd "Locks Reforged"
 
-# Build the mod JAR
-JAVA_HOME="/path/to/jdk-17" ./gradlew build
+# Run the regression suite and build the mod JAR
+JAVA_HOME="/path/to/jdk-21" ./gradlew clean test build
 
-# Output: build/libs/locks_reforged-1.7.3.jar
+# Output: build/libs/locks_reforged-neoforge-1.21.1-1.7.5.jar
 
 # Run the development client
-JAVA_HOME="/path/to/jdk-17" ./gradlew runClient
+JAVA_HOME="/path/to/jdk-21" ./gradlew runClient
 ```
+
+For a release including Carry On support, place exactly one `carryon-neoforge-1.21.1-*.jar` in `libs/` and build with `-PrequireCarryOn=true`. Without the jar, development builds omit the optional adapter. Use `./gradlew runData` to check data-generation bootstrap and `./gradlew runServer` for a dedicated-server smoke test.
 
 ## Installation
 
-1. Install [Minecraft Forge 1.20.1](https://files.minecraftforge.net/net/minecraftforge/forge/index_1.20.1.html) (47.2.0 or later)
-2. Download `locks_reforged-1.7.3.jar` from the releases
+1. Install [NeoForge for Minecraft 1.21.1](https://neoforged.net/) (21.1.248 or later in the 21.1 series)
+2. Download `locks_reforged-neoforge-1.21.1-1.7.5.jar` from the releases
 3. Place the JAR in your `.minecraft/mods/` folder
-4. Launch Minecraft with the Forge profile
+4. Launch Minecraft with the NeoForge 1.21.1 profile
 
 ## Technical Details
 
-This port involved updating approximately 90 Java source files across the following API changes:
+- Java 21 and ModDevGradle build the NeoForge artifact.
+- Item data uses typed data components; chunk lock data uses attachments; the loaded index remains a per-level service with SavedData for the ID counter and combination migration salt.
+- Six directional payloads synchronize public state. NeoForge protocol **5** adds menu identity, sequence numbers and authoritative picking progress. Combinations never travel to clients or derive from public IDs.
+- Twelve data-driven enchantments preserve their levels, costs, incompatibilities and server configuration toggles.
+- Twelve common mixins cover protection, structures and enchantment/trade integration; three optional Carry On mixins ship when its jar is vendored.
+- Global loot modifiers replace Forge's loot injection event. Data pack directories use `recipe`, `loot_table`, and `tags/item` or `tags/block`; shared material tags use `c:`.
 
-- **Registry System** -- Migrated to deferred lambda suppliers for all registry entries
-- **Capabilities** -- Updated to `ForgeCapabilities` and `CapabilityToken` pattern
-- **World Generation** -- Converted to data-driven JSON biome modifiers
-- **Damage Types** -- Migrated to data-driven damage type system
-- **Rendering** -- Updated to GuiGraphics API and JOML math library
-- **Creative Tabs** -- Migrated from `ItemGroup` to `CreativeModeTab` via `DeferredRegister`
-- **Mixins** -- All 15 mixins updated for 1.20.1 class/method changes, including a workaround for `SignalGetter` interface default methods
-- **Loot Tables** -- Reimplemented injection via `LootTableLoadEvent`
+See [PORTING_NOTES.md](PORTING_NOTES.md) for platform details and [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for validation limits.
 
-See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for the full list of changes and current testing status.
+## Upgrading from Forge 1.20.1
+
+Back up the world before a Minecraft version upgrade. Legacy lock items, nested key-ring inventories, chunk `ForgeCaps`, structure locks, saved IDs and the Forge 1.7.5 combination salt are imported. Public-ID-derived combinations from 1.7.4 and earlier are rerolled once; keys, ownership and open state remain intact. Previously reshuffled combinations and combinations already saved by 1.7.5 are preserved. Downgrading to the older implementation is unsupported.
+
+An actual representative Forge world still needs the upgrade/save/restart acceptance checks listed in [KNOWN_ISSUES.md](KNOWN_ISSUES.md). Fixture tests do not establish that every modpack upgrade is safe.
 
 ## License
 

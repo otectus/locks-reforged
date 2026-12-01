@@ -189,4 +189,11 @@ class NativeSteelPolicyTest
 	{
 		return java.util.stream.Stream.concat(a.stream(), b.stream()).toList();
 	}
+	@org.junit.jupiter.api.Test
+	void detectionUsesTheSameCommonNamespaceAsTheRecipeAndMaterialTags()
+	{
+		org.junit.jupiter.api.Assertions.assertEquals("c:ingots/steel", NativeSteelPolicy.TAG_INGOTS_STEEL.toString());
+		org.junit.jupiter.api.Assertions.assertEquals("c:nuggets/steel", NativeSteelPolicy.TAG_NUGGETS_STEEL.toString());
+		org.junit.jupiter.api.Assertions.assertEquals("c:ores/steel", NativeSteelPolicy.TAG_ORES_STEEL.toString());
+	}
 }

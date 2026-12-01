@@ -377,18 +377,18 @@ public class LocksServerConfig
 	// registry object identity that no longer exists at config time.
 	public static boolean isEnchantmentEnabled(ResourceKey<Enchantment> key)
 	{
-		if (key == LocksEnchantments.SHOCKING) return ENABLE_SHOCKING.get();
-		if (key == LocksEnchantments.STURDY) return ENABLE_STURDY.get();
-		if (key == LocksEnchantments.COMPLEXITY) return ENABLE_COMPLEXITY.get();
-		if (key == LocksEnchantments.SILENT) return ENABLE_SILENT.get();
-		if (key == LocksEnchantments.AUTO_PICK) return ENABLE_AUTO_PICK.get();
-		if (key == LocksEnchantments.REINFORCED) return ENABLE_REINFORCED.get();
-		if (key == LocksEnchantments.AWARENESS) return ENABLE_AWARENESS.get();
-		if (key == LocksEnchantments.FINESSE) return ENABLE_FINESSE.get();
-		if (key == LocksEnchantments.ATTUNEMENT) return ENABLE_ATTUNEMENT.get();
-		if (key == LocksEnchantments.GROUNDED) return ENABLE_GROUNDED.get();
-		if (key == LocksEnchantments.QUIET_HAND) return ENABLE_QUIET_HAND.get();
-		if (key == LocksEnchantments.LAST_CATCH) return ENABLE_LAST_CATCH.get();
+		if (key.equals(LocksEnchantments.SHOCKING)) return SPEC.isLoaded() ? ENABLE_SHOCKING.get() : ENABLE_SHOCKING.getDefault();
+		if (key.equals(LocksEnchantments.STURDY)) return SPEC.isLoaded() ? ENABLE_STURDY.get() : ENABLE_STURDY.getDefault();
+		if (key.equals(LocksEnchantments.COMPLEXITY)) return SPEC.isLoaded() ? ENABLE_COMPLEXITY.get() : ENABLE_COMPLEXITY.getDefault();
+		if (key.equals(LocksEnchantments.SILENT)) return SPEC.isLoaded() ? ENABLE_SILENT.get() : ENABLE_SILENT.getDefault();
+		if (key.equals(LocksEnchantments.AUTO_PICK)) return SPEC.isLoaded() ? ENABLE_AUTO_PICK.get() : ENABLE_AUTO_PICK.getDefault();
+		if (key.equals(LocksEnchantments.REINFORCED)) return SPEC.isLoaded() ? ENABLE_REINFORCED.get() : ENABLE_REINFORCED.getDefault();
+		if (key.equals(LocksEnchantments.AWARENESS)) return SPEC.isLoaded() ? ENABLE_AWARENESS.get() : ENABLE_AWARENESS.getDefault();
+		if (key.equals(LocksEnchantments.FINESSE)) return SPEC.isLoaded() ? ENABLE_FINESSE.get() : ENABLE_FINESSE.getDefault();
+		if (key.equals(LocksEnchantments.ATTUNEMENT)) return SPEC.isLoaded() ? ENABLE_ATTUNEMENT.get() : ENABLE_ATTUNEMENT.getDefault();
+		if (key.equals(LocksEnchantments.GROUNDED)) return SPEC.isLoaded() ? ENABLE_GROUNDED.get() : ENABLE_GROUNDED.getDefault();
+		if (key.equals(LocksEnchantments.QUIET_HAND)) return SPEC.isLoaded() ? ENABLE_QUIET_HAND.get() : ENABLE_QUIET_HAND.getDefault();
+		if (key.equals(LocksEnchantments.LAST_CATCH)) return SPEC.isLoaded() ? ENABLE_LAST_CATCH.get() : ENABLE_LAST_CATCH.getDefault();
 		return true;
 	}
 

@@ -34,6 +34,8 @@ import melonslise.locks.common.item.LockItem;
 import melonslise.locks.common.item.LockPickItem;
 import melonslise.locks.common.item.LockingItem;
 import melonslise.locks.common.util.Lockable;
+import melonslise.locks.common.util.Lock;
+import melonslise.locks.common.storage.LocksSavedData;
 import melonslise.locks.common.util.LocksThreadUtil;
 import melonslise.locks.common.util.LocksUtil;
 import melonslise.locks.common.util.PassiveLockPolicy;
@@ -109,7 +111,14 @@ public final class LocksGameEvents
 			// generation can allocate ids off-thread (C2ME), keeping ids unique across server restarts.
 			LocksLevelServices.get(level).initIds();
 			if (level.dimension() == Level.OVERWORLD)
+			{
+				// Initial tags loaded before SERVER config; publish the configured worldgen policy before chunks generate.
+				NativeSteelPolicy.refresh(level.registryAccess(), LocksServerConfig.STEEL_MATERIAL_MODE.get());
+				// Cache the overworld's secret before chunk IO can deserialize legacy locks in any dimension.
+				LocksSavedData data = level.getDataStorage().computeIfAbsent(LocksSavedData.FACTORY, LocksSavedData.NAME);
+				Lock.setMigrationSalt(data.getOrCreateComboSalt());
 				LootValueCalculator.precomputeAll(level.getServer());
+			}
 		}
 	}
 
@@ -126,6 +135,7 @@ public final class LocksGameEvents
 	public static void onServerStopped(ServerStoppedEvent e)
 	{
 		LocksLevelServices.clearAll();
+		Lock.setMigrationSalt(0L);
 		LootValueCalculator.clearCache();
 		// Drop the steel snapshot so a stale state never leaks into the next world/server session.
 		NativeSteelPolicy.clear();
@@ -159,7 +169,7 @@ public final class LocksGameEvents
 			List<String> missing = NativeSteelPolicy.missingForms(state);
 			if (!missing.isEmpty())
 				Locks.LOGGER.warn("Steel Material Mode is EXTERNAL_ONLY but no steel provider supplies: {}. "
-					+ "Affected Locks recipes will be uncraftable until a mod/datapack populates the forge steel tags.", missing);
+					+ "Affected Locks recipes will be uncraftable until a mod/datapack populates the common c: steel tags.", missing);
 		}
 	}
 

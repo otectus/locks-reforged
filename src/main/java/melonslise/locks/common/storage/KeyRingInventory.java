@@ -56,6 +56,8 @@ public class KeyRingInventory implements IItemHandlerModifiable
 		if (stack.isEmpty())
 			return ItemStack.EMPTY;
 		this.validateSlotIndex(slot);
+		if (!this.isItemValid(slot, stack))
+			return stack;
 		ItemStack existing = this.getStackInSlot(slot);
 		int limit = stack.getMaxStackSize();
 		if (!existing.isEmpty())
@@ -81,7 +83,7 @@ public class KeyRingInventory implements IItemHandlerModifiable
 	@Override
 	public ItemStack extractItem(int slot, int amount, boolean simulate)
 	{
-		if (amount == 0)
+		if (amount <= 0)
 			return ItemStack.EMPTY;
 		this.validateSlotIndex(slot);
 		ItemStack existing = this.getStackInSlot(slot);

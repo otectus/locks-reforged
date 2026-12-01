@@ -42,7 +42,7 @@ public class LockableHandler implements Observer
 	private final Object mutex = new Object();
 
 	// Server-side persistent backing for lastId (resolved lazily). Null on the client.
-	private LocksSavedData savedData;
+	private volatile LocksSavedData savedData;
 
 	// One-time diagnostic: an off-thread id allocation before initIds() bootstrapped the persisted counter.
 	private static final AtomicBoolean OFF_THREAD_NEXTID_LOGGED = new AtomicBoolean(false);
@@ -83,6 +83,8 @@ public class LockableHandler implements Observer
 	// Off-thread allocations skip persistence; the next main-thread nextId/advanceLastId/add catches up.
 	private void persistLastId(int id)
 	{
+		if(this.world instanceof ServerLevel sl && !sl.getServer().isSameThread())
+			return;
 		LocksSavedData data = this.savedData();
 		if(data != null && id > data.getLastId())
 		{
@@ -295,9 +297,7 @@ public class LockableHandler implements Observer
 		});
 	}
 
-	// Phase 8: §68/§102 replace this Observable chain with explicit markDirty/update calls from
-	// LocksUtil.setLocked. The client renderer listens to the same chain and has not moved back yet, so the
-	// observer stays until both sides can be rewired in one place.
+	// Preserve Forge parity: lock observers dirty occupied chunks and sync state changes.
 	@Override
 	public void update(Observable o, Object arg)
 	{

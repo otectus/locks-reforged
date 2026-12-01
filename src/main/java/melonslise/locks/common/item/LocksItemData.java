@@ -52,7 +52,7 @@ public final class LocksItemData
 		if(id != null)
 			return OptionalInt.of(id);
 		CompoundTag legacy = legacyTag(stack);
-		return legacy != null && legacy.contains(KEY_ID) ? OptionalInt.of(legacy.getInt(KEY_ID)) : OptionalInt.empty();
+		return legacy != null && legacy.contains(KEY_ID, Tag.TAG_INT) ? OptionalInt.of(legacy.getInt(KEY_ID)) : OptionalInt.empty();
 	}
 
 	public static boolean hasLockId(ItemStack stack)
@@ -109,7 +109,7 @@ public final class LocksItemData
 		if(length != null)
 			return OptionalInt.of(length);
 		CompoundTag legacy = legacyTag(stack);
-		return legacy != null && legacy.contains(KEY_LENGTH) ? OptionalInt.of(legacy.getByte(KEY_LENGTH)) : OptionalInt.empty();
+		return legacy != null && legacy.contains(KEY_LENGTH, Tag.TAG_BYTE) ? OptionalInt.of(legacy.getByte(KEY_LENGTH)) : OptionalInt.empty();
 	}
 
 	public static void setLength(ItemStack stack, int length)
@@ -151,7 +151,7 @@ public final class LocksItemData
 		if(strength != null)
 			return OptionalDouble.of(strength);
 		CompoundTag legacy = legacyTag(stack);
-		return legacy != null && legacy.contains(KEY_STRENGTH) ? OptionalDouble.of(legacy.getFloat(KEY_STRENGTH)) : OptionalDouble.empty();
+		return legacy != null && legacy.contains(KEY_STRENGTH, Tag.TAG_ANY_NUMERIC) ? OptionalDouble.of(legacy.getFloat(KEY_STRENGTH)) : OptionalDouble.empty();
 	}
 
 	// ---- key ring ----
@@ -194,15 +194,15 @@ public final class LocksItemData
 		if(legacy == null)
 			return;
 
-		if(legacy.contains(KEY_ID) && !stack.has(LocksDataComponents.LOCK_ID.get()))
+		if(legacy.contains(KEY_ID, Tag.TAG_INT) && !stack.has(LocksDataComponents.LOCK_ID.get()))
 			stack.set(LocksDataComponents.LOCK_ID.get(), legacy.getInt(KEY_ID));
 		if(legacy.contains(KEY_OPEN) && !stack.has(LocksDataComponents.OPEN.get()))
 			stack.set(LocksDataComponents.OPEN.get(), legacy.getBoolean(KEY_OPEN));
-		if(legacy.contains(KEY_LENGTH) && !stack.has(LocksDataComponents.LOCK_LENGTH.get()))
+		if(legacy.contains(KEY_LENGTH, Tag.TAG_BYTE) && !stack.has(LocksDataComponents.LOCK_LENGTH.get()))
 			stack.set(LocksDataComponents.LOCK_LENGTH.get(), (int) legacy.getByte(KEY_LENGTH));
 		if(legacy.hasUUID(KEY_OWNER) && !stack.has(LocksDataComponents.OWNER.get()))
 			stack.set(LocksDataComponents.OWNER.get(), legacy.getUUID(KEY_OWNER));
-		if(legacy.contains(KEY_STRENGTH) && !stack.has(LocksDataComponents.LEGACY_PICK_STRENGTH.get()))
+		if(legacy.contains(KEY_STRENGTH, Tag.TAG_ANY_NUMERIC) && !stack.has(LocksDataComponents.LEGACY_PICK_STRENGTH.get()))
 			stack.set(LocksDataComponents.LEGACY_PICK_STRENGTH.get(), legacy.getFloat(KEY_STRENGTH));
 
 		CustomData.update(DataComponents.CUSTOM_DATA, stack, tag ->
@@ -235,7 +235,7 @@ public final class LocksItemData
 			{
 				CompoundTag entry = list.getCompound(a);
 				int slot = entry.getInt(KEY_SLOT);
-				if(slot < 0)
+				if(slot < 0 || slot >= 256)
 					continue;
 				CompoundTag stackTag = entry.copy();
 				stackTag.remove(KEY_SLOT);

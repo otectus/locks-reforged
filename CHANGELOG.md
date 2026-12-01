@@ -1,5 +1,27 @@
 # Locks Reforged Changelog
 
+## 1.7.5 — NeoForge 1.21.1 parity audit
+
+Version aligned with Forge 1.20.1 commit `51b7a7d` (the initial port's `1.8.0` label was premature).
+
+- Ported server-secret combinations, validated decoding, one-time legacy combination migration and saved overworld salt. A client view cannot inspect the pin order.
+- Ported picking menu/dimension/target checks, sequenced requests and results, duplicate replay without extra wear, and unlocking on the final accepted pin. Remote-client Attunement is now read from synchronized enchantment holders.
+- Ported independent structure lock state and fresh per-placement combinations; retained failed or unreadable Carry On records for recovery. Builds can require the optional adapter with `-PrequireCarryOn=true`; adapter detection does not load mixin classes.
+- Corrected steel detection to use the resource `c:` tags, refreshed worldgen state after SERVER config loads, and reload recipes automatically for a non-default initial mode.
+- Restored the copper mechanism's ingot fallback when no common copper nugget tag is populated.
+- Fixed key-ring component aliasing, partial shift-click writeback, non-key capability insertion and negative extraction. Malformed legacy key IDs cannot collapse to credential zero.
+- Fixed old nested-stack migration after the enclosing chunk's data version has advanced. Preserved Forge 1.7.5 saved combination salt and counter.
+- Registered worldgen locks immediately when placed into an already-full neighbouring chunk. Kept SavedData mutation on the server thread and client logout cleanup separate from an integrated server's state.
+- Restored disabled enchantment filtering for tables, generated/looted equipment and librarian books; rebuilt trades after server config loads so `/reload` is not required for the first offers.
+- Ported finite idle swing math, flushed pending GUI draws before raw rendering, guarded stale HUD targets and corrected inclusive selection volume/depth handling.
+- Updated README, distribution description, technical notes, validation status and historical document labels.
+
+NeoForge payload protocol is now **5**, distinct from Forge's protocol 4 and the initial NeoForge port's protocol 4. Update both client and server. The save version retains the 1.7.5 combination provenance marker; downgrading is unsupported. See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for the actual validation evidence and remaining in-game checks.
+
+## Historical Forge releases
+
+Entries below describe the Forge release in which each behavior originated. Forge API names, tag namespaces and prior stack rules are historical, not current NeoForge setup instructions.
+
 ## 1.7.4
 
 ### Lock picks stack again, and only one pick in the stack wears down

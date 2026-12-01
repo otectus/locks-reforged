@@ -52,7 +52,7 @@ public class PayloadCodecTest
 	{
 		ItemStack stack = new ItemStack(LocksItems.IRON_LOCK.get());
 		LocksItemData.setLockId(stack, id);
-		return new Lockable(new Cuboid6i(1, -60, 2, 2, -59, 4), new Lock(id, 5, true), Transform.NORTH_MID, stack, id);
+		return new Lockable(new Cuboid6i(1, -60, 2, 2, -59, 4), Lock.generate(id, 5, true, new java.util.Random(123)), Transform.NORTH_MID, stack, id);
 	}
 
 	// --- payloads that need no registries ---
@@ -61,7 +61,7 @@ public class PayloadCodecTest
 	void tryPinRoundTrips()
 	{
 		for(byte pin = -1; pin < 8; ++pin)
-			assertEquals(pin, roundTrip(TryPinPayload.STREAM_CODEC, new TryPinPayload(pin), RegistryAccess.EMPTY).pin());
+			assertEquals(pin, roundTrip(TryPinPayload.STREAM_CODEC, new TryPinPayload(12, 42, pin), RegistryAccess.EMPTY).pin());
 	}
 
 	@Test
@@ -71,7 +71,12 @@ public class PayloadCodecTest
 		for(boolean correct : new boolean[] { false, true })
 			for(boolean reset : new boolean[] { false, true })
 			{
-				TryPinResultPayload out = roundTrip(TryPinResultPayload.STREAM_CODEC, new TryPinResultPayload(correct, reset), RegistryAccess.EMPTY);
+				TryPinResultPayload out = roundTrip(TryPinResultPayload.STREAM_CODEC, new TryPinResultPayload(12, 42, 3, 4, correct, reset, true), RegistryAccess.EMPTY);
+				assertEquals(12, out.containerId());
+				assertEquals(42, out.sequence());
+				assertEquals(3, out.pin());
+				assertEquals(4, out.progress());
+				assertTrue(out.terminal());
 				assertEquals(correct, out.correct());
 				assertEquals(reset, out.reset());
 			}
@@ -104,6 +109,7 @@ public class PayloadCodecTest
 		assertEquals(1001, out.lock.id);
 		assertTrue(out.lock.isLocked());
 		assertEquals(5, out.lock.getLength());
+		assertFalse(out.lock.hasCombo());
 		assertEquals(Transform.NORTH_MID, out.tr);
 		assertEquals(LocksItems.IRON_LOCK.get(), out.stack.getItem());
 		assertEquals(1001, LocksItemData.getLockId(out.stack).getAsInt());

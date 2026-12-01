@@ -75,6 +75,16 @@ public class KeyRingContentsTest
 		assertTrue(contents.get(5).isEmpty());
 	}
 
+	@Test
+	void recordAccessorCannotMutateStoredStacksOrTheirHash()
+	{
+		KeyRingContents contents = ring(key(7));
+		int hash = contents.hashCode();
+		contents.slots().get(0).setCount(64);
+		assertEquals(1, contents.get(0).getCount());
+		assertEquals(hash, contents.hashCode());
+	}
+
 	// --- withSlot ---
 
 	@Test

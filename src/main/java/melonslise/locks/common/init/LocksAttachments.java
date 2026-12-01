@@ -14,7 +14,7 @@ public final class LocksAttachments
 	public static final DeferredRegister<AttachmentType<?>> ATTACHMENTS = DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, Locks.ID);
 
 	// Chunk-local lockable storage. Replaces the 1.20.1 LOCKABLE_STORAGE chunk capability; the registry path is
-	// deliberately identical to the old capability key so LegacyChunkMigration can recognise pre-1.8.0 chunks.
+	// deliberately identical to the old capability key so LegacyChunkMigration can recognise legacy Forge chunks.
 	public static final DeferredHolder<AttachmentType<?>, AttachmentType<ChunkLockData>> LOCKABLE_STORAGE =
 		ATTACHMENTS.register("lockable_storage", () -> AttachmentType.builder(ChunkLockData::new).serialize(ChunkLockData.SERIALIZER).build());
 

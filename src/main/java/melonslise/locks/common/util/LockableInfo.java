@@ -15,9 +15,9 @@ public class LockableInfo
 	public LockableInfo(Cuboid6i bb, Lock lock, Transform tr, ItemStack stack, int id)
 	{
 		this.bb = bb;
-		this.lock = lock;
+		this.lock = lock.copy();
 		this.tr = tr;
-		this.stack = stack;
+		this.stack = stack.copy();
 		this.id = id;
 	}
 

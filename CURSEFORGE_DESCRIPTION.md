@@ -1,6 +1,6 @@
 # Locks Reforged
 
-**An unofficial port of the Locks mod by [Melonslise](https://github.com/Melonslise) to Minecraft Forge 1.20.1.**
+**An unofficial port of the Locks mod by [Melonslise](https://github.com/Melonslise) to Minecraft 1.21.1 on NeoForge.**
 
 Locks is a small but unique mod that lets you attach flexible, universal locks to any block in the game — including blocks from other mods. Protect your doors, chests, furnaces, and more with a dynamic locking system and an interactive lock picking minigame.
 
@@ -127,7 +127,7 @@ Lock tier is determined by the **value of a chest's loot table contents**. Villa
 - Every trade category can be toggled independently, so you can stop selling picks while still selling locks
 
 ### Native Steel — self-sufficient, but defers to your modpack
-Locks Reforged ships its own steel so the steel tier is fully craftable with no other mod: **Steel Ingot**, **Steel Nugget**, and **Steel Ore** / **Deepslate Steel Ore** (uncommon Overworld generation; smelt or blast into ingots). Everything lives in the standard `forge:ingots/steel`, `forge:nuggets/steel`, and `forge:ores/steel` tags, so steel from Create, Immersive Engineering, Mekanism, Thermal, etc. works in every Locks recipe.
+Locks Reforged ships its own steel so the steel tier is fully craftable with no other mod: **Steel Ingot**, **Steel Nugget**, and **Steel Ore** / **Deepslate Steel Ore** (uncommon Overworld generation; smelt or blast into ingots). Everything lives in the standard `c:ingots/steel`, `c:nuggets/steel`, and `c:ores/steel` tags, so steel from Create, Immersive Engineering, Mekanism, Thermal, etc. works in every Locks recipe.
 
 When your pack already has a steel economy, Locks **detects it and steps aside** — it stops generating its ore and offering redundant steel-production recipes (its own tag entries are ignored during detection, so its ingot never masks a real provider). Each form is independent: a mod with steel ingots but no nuggets still gets Locks' nugget as a fallback. The native blocks/items always stay registered (existing worlds and stacks stay valid; disabled steel is still `/give`-able) — only *acquisition* is toggled. A server-config **`Steel Material Mode`** (`AUTO` / `FORCE_NATIVE` / `EXTERNAL_ONLY`) overrides the automatic behavior.
 
@@ -182,7 +182,7 @@ The filename becomes the item's registry name under the `locks:` namespace (e.g.
 
 **Important:** Custom items registered this way will appear in-game automatically, but they will be invisible and uncraftable without:
 - A **resource pack** providing a model and texture (`assets/locks/models/item/<name>.json`, `assets/locks/textures/item/<name>.png`), and optionally a lock picking screen texture (`assets/locks/textures/gui/<name>.png`, which falls back to the iron lock's)
-- A **datapack** providing a crafting recipe (`data/locks/recipes/<name>.json`) and adding the item to the appropriate tag (`data/locks/tags/items/locks.json` or `lock_picks.json`)
+- A **datapack** providing a crafting recipe (`data/locks/recipe/<name>.json`) and adding the item to the appropriate tag (`data/locks/tags/item/locks.json` or `lock_picks.json`)
 
 The mod creates example files at `config/locks/lock_types/_example.json.disabled` and `config/locks/lockpick_types/_example.json.disabled` on first launch for reference.
 
@@ -253,7 +253,7 @@ All settings are customizable via config files. Note that `locks-server.toml` is
 - **Lock Generation Chance** — Chance (0.0–1.0) that an eligible generated chest receives a lock (default: 1.0, every chest)
 - **Generation Enchant Chance** — How often generated locks are enchanted (default: 40%)
 - **Generated Locks / Generated Lock Chances** — Which lock tiers appear in worldgen and their relative weights (used when loot-scaling is off; also the tier order for `Loot Value Tiers`)
-- **Randomize Loaded Locks** — Whether to randomize lock combinations loaded from structure files (default: false)
+- **Randomize Loaded Locks** — Whether structure placement randomizes the lock tier and key credential (default: false); each placement always gets an independent combination
 - **Loot-Scaled Locks** — Lock tier based on chest loot value (enabled by default), with `Default Item Value`, rarity multipliers, `Enchantment Value Bonus`, `Item Value Overrides`, and the per-tier `Loot Value Tiers` thresholds (default `[3.0, 6.0, 10.0, 16.0, 24.0, 40.0, 60.0]`)
 - **Lock Stats / Lockpick Stats** — Per-tier stat overrides (see above)
 
@@ -281,13 +281,17 @@ All settings are customizable via config files. Note that `locks-server.toml` is
 
 ---
 
+## Version and Upgrades
+
+**Locks Reforged 1.7.5**, aligned with the Forge 1.20.1 release. The NeoForge build adds the same secret combinations, safe picking-session sequencing, independent structure locks and retained failed Carry On transfers. Existing keys and ownership are preserved; combinations derived from public IDs by 1.7.4 and older reroll once. Back up worlds before upgrading Minecraft. See the project README and validation notes for the legacy-world QA checklist.
+
 ## Requirements
 
-- Minecraft **1.20.1**
-- Forge **47.2.0** or later
-- Java **17**
+- Minecraft **1.21.1**
+- NeoForge **21.1.248** or later in the 21.1 series
+- Java **21**
 
-Optional: **Curios** (5.14.0+), **Carry On** (2.1.0+). Neither is required.
+Optional: **Curios for NeoForge** (9.x; built against 9.5.1), **Carry On for NeoForge 1.21.1** (built against 2.2.6.13). Neither is required.
 
 **Multiplayer note:** client and server must run the same version — the lock picking network protocol is version-checked at the handshake, and a mismatched connection is refused cleanly rather than misbehaving later.
 

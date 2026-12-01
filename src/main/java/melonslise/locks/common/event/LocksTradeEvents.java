@@ -23,35 +23,30 @@ import net.neoforged.neoforge.event.village.WandererTradesEvent;
  * two access transformer lines the 1.20.1 build carried for them are gone. The trade quantities are 1.7.4's (doc
  * §73): picks stack, so the multi-pick offers stay at their restored counts.
  *
- * EnchantedItemForEmeralds now enchants through EnchantmentHelper.enchantItem with an empty HolderSet, i.e. from the
- * item's tradeable pool. The Locks enchantments live in #minecraft:non_treasure (Phase 4), so the locks stay
- * enchantable exactly as before.
+ * EnchantedItemForEmeralds now enchants through EnchantmentHelper.enchantItem with the ON_TRADED_EQUIPMENT tag.
+ * The availability mixins filter disabled enchantments before selection, as Forge did.
  */
 @EventBusSubscriber(modid = Locks.ID)
 public final class LocksTradeEvents
 {
 	private LocksTradeEvents() {}
 
-	// One-time warning so a server owner whose trade options were ignored on the first load can see why.
-	private static final AtomicBoolean UNLOADED_CONFIG_LOGGED = new AtomicBoolean(false);
+	// Initial datapack loading precedes SERVER config. Rebuild once after startup so the first offers use it.
+	@SubscribeEvent
+	public static void onServerStarted(net.neoforged.neoforge.event.server.ServerStartedEvent event)
+	{
+		melonslise.locks.mixin.VillagerTradingManagerAccessor.locks$reloadTrades(new net.neoforged.neoforge.event.TagsUpdatedEvent(
+			event.getServer().registryAccess(), false, false));
+		// Recipe conditions were also evaluated before SERVER config. Re-evaluate only when the selected
+		// steel mode differs from the AUTO mode used by the initial resource load; never block the server thread.
+		if(LocksServerConfig.STEEL_MATERIAL_MODE.get() != melonslise.locks.common.steel.SteelMaterialMode.AUTO)
+			event.getServer().reloadResources(event.getServer().getPackRepository().getSelectedIds())
+				.exceptionally(error -> { Locks.LOGGER.error("Could not apply the configured steel recipes", error); return null; });
+	}
 
-	/*
-	 * Reads a SERVER option, or its default when the config is not loaded yet.
-	 *
-	 * On 1.20.1 the trade events fired while the server was starting, with the config long since loaded. On 1.21.1
-	 * NeoForge posts them from VillagerTradingManager#loadTrades, which runs inside the initial datapack load in
-	 * WorldLoader#load -- before the server exists and therefore before the SERVER config is loaded. Calling get()
-	 * there throws "Cannot get config value before config is loaded" and takes the whole dedicated server down at
-	 * startup, so every read here goes through this. A /reload after startup re-posts the events with the real
-	 * values.
-	 */
 	private static <T> T cfg(ModConfigSpec.ConfigValue<T> value)
 	{
-		if(LocksServerConfig.SPEC.isLoaded())
-			return value.get();
-		if(UNLOADED_CONFIG_LOGGED.compareAndSet(false, true))
-			Locks.LOGGER.warn("Villager trades were built before the server config was loaded; using the default trade options. Run /reload to apply locks-server.toml.");
-		return value.getDefault();
+		return LocksServerConfig.SPEC.isLoaded() ? value.get() : value.getDefault();
 	}
 
 	@SubscribeEvent

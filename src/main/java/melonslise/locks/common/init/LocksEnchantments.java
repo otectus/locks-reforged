@@ -55,6 +55,14 @@ public final class LocksEnchantments
 		return provider.lookup(Registries.ENCHANTMENT).flatMap(lookup -> lookup.get(key)).map(holder -> (Holder<Enchantment>) holder);
 	}
 
+	public static int getLevel(ResourceKey<Enchantment> key, ItemStack stack)
+	{
+		for(var entry : EnchantmentHelper.getEnchantmentsForCrafting(stack).entrySet())
+			if(entry.getKey().is(key))
+				return entry.getIntValue();
+		return 0;
+	}
+
 	public static int getLevel(@Nullable HolderLookup.Provider provider, ResourceKey<Enchantment> key, ItemStack stack)
 	{
 		return holder(provider, key).map(holder -> EnchantmentHelper.getItemEnchantmentLevel(holder, stack)).orElse(0);

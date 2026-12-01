@@ -37,9 +37,9 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 @EventBusSubscriber(modid = Locks.ID)
 public final class LocksNetwork
 {
-	// Bumped 3 -> 4 for the NeoForge payload wire format (§34). The registrar version is exact-match, so a
+	// Version 5 adds container identity, request sequences and authoritative progress to the NeoForge wire format. The registrar version is exact-match, so a
 	// mismatched client is refused at the handshake instead of decoding bad state.
-	private static final String PROTOCOL_VERSION = "4";
+	private static final String PROTOCOL_VERSION = "5";
 
 	private LocksNetwork() {}
 
@@ -109,16 +109,7 @@ public final class LocksNetwork
 
 	private static void handleTryPinResult(TryPinResultPayload payload, IPayloadContext context)
 	{
-		context.enqueueWork(() ->
-		{
-			// instanceof, not getType(): AbstractContainerMenu#getType throws for menus built with a null type,
-			// and InventoryMenu — every player's default containerMenu — is one of those.
-			if(!(context.player().containerMenu instanceof LockPickingContainer lpc))
-				return;
-			lpc.handlePin(payload.correct(), payload.reset());
-			// Screen animation. Clientbound handler, so this only ever runs on a client.
-			melonslise.locks.client.network.LocksClientPayloadHandler.onTryPinResult(payload.correct(), payload.reset());
-		});
+		context.enqueueWork(() -> melonslise.locks.client.network.LocksClientPayloadHandler.onTryPinResult(payload));
 	}
 
 	private static void handleTryPin(TryPinPayload payload, IPayloadContext context)
@@ -130,18 +121,16 @@ public final class LocksNetwork
 				return;
 			// The menu is the session: it carries the player it was opened for, so a payload arriving without one
 			// open, or against someone else's menu, is dropped rather than acted on (§37).
-			if(!(sender.containerMenu instanceof LockPickingContainer lpc) || lpc.player != sender)
+			if(!(sender.containerMenu instanceof LockPickingContainer lpc) || lpc.player != sender || payload.containerId() != lpc.containerId)
 			{
 				Locks.LOGGER.debug("Dropping try_pin from {}: no lock-picking session open for this player", sender.getGameProfile().getName());
 				return;
 			}
-			// The client sends nothing but the pin. Bounds, lock state, mode, reach, config and item
+			// The request names its menu and sequence; bounds, lock state, mode, reach, config and item
 			// requirements are all re-decided here.
 			if(payload.pin() < 0 || payload.pin() >= lpc.lockable.lock.getLength())
 				return;
-			if(!lpc.canAttempt(sender))
-				return;
-			lpc.tryPin(payload.pin());
+			lpc.tryPin(payload.pin(), payload.containerId(), payload.sequence());
 		});
 	}
 }

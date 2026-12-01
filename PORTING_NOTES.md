@@ -1,270 +1,65 @@
-# Locks Mod Porting Notes
+# Locks Reforged 1.7.5 — NeoForge 1.21.1 port
 
-## Forge 1.20.1 → NeoForge 1.21.1
+The behavior reference is Forge 1.20.1 release 1.7.5, commit `51b7a7d`. Both builds use mod version 1.7.5. The original NeoForge draft's 1.8.0 label is superseded. [CHANGELOG.md](CHANGELOG.md) records corrections and [KNOWN_ISSUES.md](KNOWN_ISSUES.md) records validation.
 
-### Toolchain
-- **Build System**: ForgeGradle 6.0 → ModDevGradle 2.0.141
-- **Java**: 17 → 21
-- **Forge/NeoForge**: 1.20.1-47.2.0 → 1.21.1-21.1.248
-- **Mappings**: Mojang official, no Parchment
-- **Mixins**: MixinGradle removed; mixins bootstrapped by NeoForge directly (no refmap/remapping in 1.21.1)
-- **Access Transformers**: on Mojang official names only (not SRG)
+## Toolchain and metadata
 
-### Namespace & ResourceLocation Factories
-- `ResourceLocation.withDefaultNamespace(path)` → `ResourceLocation.fromNamespaceAndPath(namespace, path)`
-- `new ResourceLocation(namespace, path)` still works but prefer the factory
+- Minecraft 1.21.1, NeoForge 21.1.248, Java 21, ModDevGradle 2.0.141, Mojang official mappings.
+- Metadata: `META-INF/neoforge.mods.toml`. No Forge metadata or refmap ships.
+- Output: `build/libs/locks_reforged-neoforge-1.21.1-1.7.5.jar`.
+- `processResources` tracks version/config substitutions and writes UTF-8, so version edits update packaged metadata.
+- Resource pack format 34; supported formats 34–48 include the 1.21.1 data pack format 48.
+- Use `ResourceLocation.fromNamespaceAndPath` or `Locks.id`; the old public constructor is unavailable.
 
-### Registration: DeferredRegister → DeferredHolder
-- `DeferredRegister.create(...)` and `.register(...)` now return `DeferredHolder<K, V>` instead of raw `RegistryObject<V>`
-- `.get()` still works on holder
-- `DeferredItem<T extends Item>` replaces `RegistryObject<Item>`; call `.asItem()` for compatibility
-- All registrations call `.register(modBus)` on their `DeferredRegister`; the mod bus is passed to the constructor `Locks(IEventBus modBus, ModContainer)`
+## Registries, items and enchantments
 
-### Capabilities → Attachments + Level Service + SavedData
-- **Chunk-level lock storage**: was `LOCKABLE_STORAGE` capability on chunks; now `AttachmentType<ChunkLockData>` registered in `LocksAttachments` with name `locks:lockable_storage` (same registry path for migration)
-  - Serializer: `ChunkLockData.SERIALIZER` (DataComponentType.CODEC model)
-  - Non-copyOnDeath (player selection is a separate attachment)
-- **Level-level lock handler**: was `LOCKABLE_STORAGE` capability on levels; now `LockableHandler` held in `LocksLevelServices` (WeakHashMap<Level, LockableHandler>) with synchronization for C2ME
-- **Persisted level state**: `LocksSavedData` (extends SavedData), holds the lock id counter (was on the handler, which was not persisted)
-- **Item handler for key ring**: registered in `LocksCapabilities.java` via `RegisterCapabilitiesEvent#registerItem` with `Capabilities.ItemHandler.ITEM`
-- **Container blocking**: separate `registerBlock` with `Capabilities.ItemHandler.BLOCK` provider in `LockedContainerCapability.java` stops hopper insertion into locked containers
-- **Key ring data**: was raw `IItemHandler` stack; now `KeyRingContents` data component (`KeyRingItem`)
+Deferred registers run on the mod bus. Item state uses `LocksDataComponents` and `LocksItemData`: credential, open state, length, owner, legacy pick strength and immutable key-ring contents. Persistent and network codecs use the same IDs. Data components replace old item NBT, while a typed legacy reader imports `minecraft:custom_data`.
 
-### Item NBT → DataComponents + LocksItemData + Legacy Migration
-- All item state (Lock ID, Open, Length, Owner, legacy Pick Strength, Key Ring Contents) is now `DataComponentType`s registered in `LocksDataComponents`
-  - Each has `.persistent()` codec and `.networkSynchronized()` stream codec
-- `LocksItemData` is the **only class** that touches these components; reads legacy `minecraft:custom_data` keys and migrates them
-- `verifyComponentsAfterLoad` is an `@Override` of the vanilla `Item` hook, invoked by the item-load machinery for every constructed/loaded stack (`LockingItem.java:54-58`); `inventoryTick` (`LockingItem.java:72`) is a separate backstop for `/give`/loot paths
-- Legacy stacks stay valid — every `LocksItemData` getter reads component first, falls back to legacy tag
+Pristine picks retain Forge 1.7.4/1.7.5 stacks of 64 through the NeoForge stack-sensitive hook. Component defaults remain valid for durable items; wear operates on one copied pick and explicitly commits inventory changes. Mending, Unbreaking, near misses, Sturdy, Finesse, Last Catch and the netherite toggle retain their behavior. Books cannot enchant a multi-pick stack.
 
-### Lock Pick Stacking & Durability
-- Lock picks are damageable items with `Item.Properties.durability(n)` and `getMaxStackSize(ItemStack)` override restoring stackability
-- `LockPickItem` carries the wear logic; wears are read from `LockPickStats` in the lock registry on every wrong pin
+All 12 enchantments are JSON under `data/locks/enchantment`. The three exclusive sets preserve Silent/Shocking, Complexity/Auto-Pick and Finesse/Last Catch incompatibilities. Config toggles filter acquisition through `EnchantmentHelperMixin` and `EnchantedBookTradeMixin`, and effect reads honor the same toggles. Pick enchantments are table-enchantable according to their configured enchantability. Attunement reads the stack's keyed holders on remote clients as well as servers.
 
-### Enchantments → Data-Driven JSON
-- 12 enchantments (7 lock-side, 5 pick-side) defined as JSON under `data/locks/enchantment/`
-- `LocksEnchantments` holds 12 `ResourceKey<Enchantment>` constants; no registry, no registration
-- `LocksEnchantments.getLevel(world, key, stack)` reads the level and fetches the holder, returning 0 if not loaded or removed
-- Exclusive sets: 3 files under `data/locks/tags/enchantment/exclusive_set/` (Silent/Shocking, Finesse/Last Catch, Auto-Pick/Complexity)
-- Enchantability: pick-side enchantments read `enchantment_value` field from `data/locks/lockpick_types/*.json` and are tradeable/loot-able; no table-enchantable by default
+## Storage and legacy migration
 
-### Networking → Payloads + LocksSync
-- `SimpleChannel` removed; all packets are now `CustomPacketPayload` records with `StreamCodec`
-- `LocksNetwork` registers all 6 payloads in `RegisterPayloadHandlersEvent`; protocol version string is hardcoded as `"4"`
-- `LocksSync` provides only unconditional send helpers (`sendToTrackingArea`, `sendToChunk`, `sendTo`, `invalidateCapabilities`); `ChunkWatchEvent.Sent` handler `LocksGameEvents.onChunkSent` resends every lockable in the chunk each time a chunk is sent (replaces the 1.20.1 `ChunkMapMixin`)
-- Clientbound handlers live in common `LocksNetwork` class (no client imports) and do not access the game instance; context player is their only state source
+- `ChunkLockData` is the `locks:lockable_storage` attachment on chunks. Deserialize into chunk-local storage; register canonical records on the server thread during chunk load.
+- `LocksLevelServices` holds the per-level loaded index. Explicit level unload/server stop cleanup is required because handlers reference their levels; client logout clears only the client level.
+- `LocksSavedData` retains `LastId` and Forge 1.7.5 `ComboSalt` in `locks_lockables.dat`. Resolve the overworld salt before chunk deserialization. Worker threads consult the cached salt and do not mutate SavedData.
+- A `Lock` is generated, restored or a client view. Generated combinations never use the public key credential as their seed. Stored permutations are validated and copied. `ComboVersion` makes migration idempotent.
+- Import legacy chunk `ForgeCaps`, nested key-ring items and structure stacks with the item-stack data fixer. The outer chunk may already carry today's DataVersion even though its opaque embedded items still have `Count`/`tag`; detect that old shape before conversion.
+- ProtoChunk promotion copies attachments. ImposterProtoChunk delegates attachments to its wrapped chunk, but an already-loaded neighbour must also be registered and synchronized immediately because its load event will not run again.
+- Observers intentionally preserve the Forge dirty/sync path. Removal still loads every occupied server chunk to clear persisted copies; ordinary protection queries stay non-blocking.
 
-### Menus → IMenuTypeExtension / openMenu
-- `MenuType` registration uses `IForgeMenuType` (unchanged)
-- Menus opened via `openMenu()` common API (no server-specific `openContainer`)
-- `LockPickingContainer` and `KeyRingContainer` implement extra data codecs for mode/selection passing
+## Networking and menus
 
-### Events: Game-Bus vs Mod-Bus, Renamed Classes, New Signatures
-- `@EventBusSubscriber(modid = Locks.ID)` routes to mod bus; event type (ModBusEvent vs GameBusEvent) determines actual posting bus
-- Renamed event classes and packages: `TickEvent.ServerTickEvent` → `TickEvent.ServerTickEvent` (same), `PlayerInteractEvent.RightClickBlock` → `PlayerInteractEvent.RightClickBlock` (same), but all under `net.neoforged.neoforge.event`
-- `TriState` in interaction events (replaced `ActionResultType.FAIL/PASS/PASS_THROUGH`)
-- `PlayerTickEvent.Post` for inventory tick (was `TickEvent.PlayerTickEvent.END`)
+Six `CustomPacketPayload` records are explicitly registered serverbound or clientbound. NeoForge protocol **5** prevents initial-port clients from decoding the new layout. It is independent of Forge protocol 4.
 
-### Trades: Public VillagerTrades Inner Classes, No AT
-- `VillagerTrades.ItemsForEmeralds` and `VillagerTrades.EnchantedItemForEmeralds` are public; no access transformers needed
-- Trade events fire earlier (during `WorldLoader` before server config load); `LocksTradeEvents.cfg()` reads config defaults when not yet loaded
+Only public lock state crosses the wire. Picking requests carry container ID, sequence and pin; results include the same identity, authoritative progress and terminal state. The server validates hand, reach, mode, dimension and canonical target, replays duplicates without wear, and commits unlock on the final pin. The client rejects stale replies before updating its menu or screen and retries the same pending request after timeout.
 
-### Loot → Global Loot Modifier
-- Replaces 1.20.1 `LootTableLoadEvent` handler
-- Inject files are now ordinary loot tables at `data/locks/loot_table/inject/<path>.json`
-- `LocksLootModifier` extends `LootModifier`, reads config patterns, rolls matching tables and adds their items to drops
-- Registered in `LocksLootModifiers` as `IGlobalLootModifier` with `MapCodec`
+Menus use `IMenuTypeExtension`, `IContainerFactory` and `ServerPlayer.openMenu` with registry-aware buffers. Key-ring shift-click handling commits copied item stacks back into the component; merely calling `Slot.setChanged()` would lose or duplicate partial transfers.
 
-### Config → ModConfigSpec
-- Three `ModConfigSpec` files (server, common, client) built in their respective classes
-- `Locks` constructor registers them with `container.registerConfig(Type.SERVER/COMMON/CLIENT, spec, filename)`
-- File names are explicit in code (not generated) so upgraded instances keep their existing `locks-server/common/client.toml`
-- Server config may be unloaded when trade events fire (WorldLoader phase); readers use `cfg(value)` that falls back to defaults
+## Protection, events and rendering
 
-### Conditions → neoforge:conditions + MapCodec
-- Recipe/advancement conditions register `MapCodec<ICondition>` in `NeoForgeRegistries.Keys.CONDITION_CODECS`
-- `NativeSteelCondition.Query.CODEC` uses `comapFlatMap` so unknown values surface as codec errors (not exceptions)
-- Condition is evaluated in recipe loading context via `ICondition.test(IContext)`
+The common mixin manifest contains 12 entries: chest, door, explosion, hopper, level, piston, piston resolver, server level, structure template, enchantment candidates, book trades and the trade-manager invoker. NeoForge's item-handler provider blocks automation before normal providers, with a zero-slot handler while locked; capability invalidation follows add/remove/state changes. The hopper mixin covers vanilla's direct Container fallback. Fluids and energy remain outside the original protection scope.
 
-### Steel: c: Tags & Policies
-- Locks populates `c:ingots/steel`, `c:nuggets/steel`, `c:ores/steel` (NeoForge common namespace)
-- `NativeSteelPolicy` detects foreign steel and decides per-material whether Locks' fallbacks are active
-- Recipe condition `locks:steel` and placement modifier `locks:steel_ore` gate the native recipes/generation
-- Server config option `Steel Material Mode` (AUTO/FORCE_NATIVE/EXTERNAL_ONLY) overrides detection
+NeoForge event types determine the bus. Player inventory processing uses `PlayerTickEvent.Pre`. Client screen registration uses `RegisterMenuScreensEvent`; model predicates are enqueued from client setup.
 
-### Biome Modifiers → neoforge:add_features
-- Replaces 1.20.1 `BiomeLoadingEvent`
-- Biome modifier JSON at `data/locks/neoforge/biome_modifier/add_locks_features.json` adds lock chest and steel ore features to appropriate biomes
+Rendering uses `RenderLevelStageEvent.AFTER_TRANSLUCENT_BLOCKS` and a GUI layer above the hotbar. Idle swing progress is finite, the selection volume includes both endpoints, and raw GUI draws flush pending batches. Fabulous/underwater/shader visuals remain a manual acceptance check. Three access transformers remain: `GameRenderer.getFov` and the piston resolver's `level`/`startPos` fields.
 
-### Datapack: Singular Directories & result.id
-- Pack format: 26 (1.21.1)
-- Singular: `recipe`, `loot_table`, `advancement`, `dimension`, `damage_type`, `enchantment`, `worldgen/`
-- Recipes carry `"result": { "id": "item_id", "count": n }` instead of legacy top-level `result` and `resultCount`
+## World resources and optional integrations
 
-### Mixins: Retargeted, Replaced, or Kept
-| 1.20.1 Mixin | 1.21.1 Disposition | Notes |
-|--------------|-------------------|-------|
-| ChestBlockMixin | Retargeted | method signatures updated |
-| DoorBlockMixin | Retargeted | guards `DoorBlock.setOpen` for villager-proof |
-| ExplosionDamageCalculatorMixin | Retargeted | |
-| HopperBlockEntityMixin | Retargeted → HopperBlockEntityMixin | blocks hopper insertion into locked container (extraction already stopped by capability provider) |
-| LevelMixin | Retargeted | `hasNeighborSignal` now default method on SignalGetter; mixin provides override |
-| PistonBlockMixin | Retargeted | blocks piston pushing locked blocks |
-| PistonStructureResolverMixin | Retargeted | veto per-block in piston resolve; cannot express via `PistonEvent.Pre` |
-| ServerLevelMixin | Retargeted | for tracking level load state |
-| StructureTemplateMixin | Retargeted | carries locks when saving/loading structures |
-| LevelRendererMixin (1.20.1) | Deleted, replaced by RenderLevelStageEvent | client-side lock rendering |
-| 4 Loot mixins (1.20.1) | Deleted, replaced by GLM | loot injection now via LocksLootModifier |
+Recipes/loot/tags use singular 1.21 directories, result `id`, common `c:` tags, `neoforge:conditions` and `neoforge:add_features`. A global loot modifier replaces Forge loot-table event injection. Steel uses the same per-material fallback policy and configurable modes. Copper mechanisms use nuggets when available and four ingots otherwise.
 
-### Access Transformers: 3 Kept, 6 Dropped
-**Kept** (on Mojang official names):
-- `GameRenderer.getFov(Camera, float, boolean)` — private, used by client lock renderer for FOV-correct projection
-- `PistonStructureResolver.level` — private final, read by mixin for lock validation
-- `PistonStructureResolver.startPos` — private final, read by mixin for lock validation
+Trade classes are public, but trade events fire before SERVER config loads. The startup handler rebuilds the original trade lists through a mixin invoker after config is available; default quantities, prices, professions and category switches are preserved.
 
-**Dropped** (no longer needed):
-- `Frustum.cull` — 1.21.1 offers public API via `Frustum` itself
-- `LevelRenderer.entityRenderDispatcher` — equivalent public access
-- `VillagerTrades` — now public inner classes
-- Explosion/level fields — equivalent mechanisms
-- Loot table internals — GLM replaces direct table mutation
+Curios is optional (9.5.1+1.21.1 compile API/runtime). Carry On 2.2.6.13 is optional and compiled from `libs/carryon-neoforge-*.jar`; use `-PrequireCarryOn=true` for releases that promise this support. Its three mixins are packaged and declared together. Adapter detection checks a class resource without trying to load a mixin. Failed transfer entries and their origin remain on the block entity for recovery. Respawning Structures uses the existing optional reflective callback; absence is safe, but its 1.21.1 API and gameplay need a real integration check.
 
-### Client: RenderLevelStageEvent, GuiGraphics, BufferBuilder Fluency, DeltaTracker
-- Lock rendering: mixin removed, now uses `RenderLevelStageEvent` with stage `AFTER_TRANSLUCENT_BLOCKS` (fallback stages `AFTER_PARTICLES`/`AFTER_LEVEL`)
-- Gui layer: registered via `RegisterGuiLayersEvent` above `VanillaGuiLayers.HOTBAR`
-- GuiGraphics: screen rendering through `GuiGraphics` (PoseStack + AbstractGui merged)
-- BufferBuilder: fluent chain pattern (`.vertex(x, y, z).color(r, g, b, a).endVertex()` etc.)
-- Render time: `DeltaTracker.gameTimeDelta` for tick-independent animation
-- FOV: now `double` (was `float`); `GameRenderer.getFov` returns `double`
+## Validation commands
 
-### Legacy Migration
-- **ChunkDataEvent.Load**: reads `ForgeCaps` from old chunk NBT and migrates `locks:lockable_storage` via `DataFixer.References.ITEM_STACK`
-- **LegacyStacks**: fixture-based test data (SNBT → ItemStack with legacy NBT → migrated DataComponents)
-- **LegacyChunkMigration**: one-time per-chunk migration on load, never written back
-- **LocksItemData.migrateLegacy**: called from item inventory tick, converts legacy component tags once
+```sh
+./gradlew clean test build -PrequireCarryOn=true
+./gradlew runData
+./gradlew runServer
+./gradlew runClient
+```
 
-### Compat
-- **Curios 9.x**: `Optional` wrapper for slot provider; `IItemHandler` for key ring via capability
-- **Carry On 2.2.6**: 3 mixins + plugin, compiled only when `libs/carryon-neoforge-*.jar` is present; targets confirmed against 2.2.6; runtime QA pending (NeoForge 1.21.1) — `CarryOnData` is a Player attachment, block entity persistent data travels inside `"tile"` tag
-- **Respawning Structures**: reflection-only, gated on `ModList.isLoaded`; member names unconfirmed against 4.4
-
----
-
-## Forge 1.16.5 → 1.20.1
-
-[Original 1.16.5→1.20.1 porting notes follow below, unchanged for reference]
-
-# Locks Mod Porting Notes: 1.16.5 → 1.20.1
-
-## Build System
-- ForgeGradle 4.1 → 6.0, Gradle 8.1.1
-- Java 8 → Java 17
-- Forge 1.16.5-36.1.4 → 1.20.1-47.2.0
-- Mixin setup via `mixingradle 0.7-SNAPSHOT` + `annotationProcessor` (same plugins, updated versions)
-- pack_format 6 → 15
-- Must set `JAVA_HOME` to JDK 17 if other JDKs are on PATH
-
-## Class Renames (Major)
-| 1.16.5 | 1.20.1 |
-|--------|--------|
-| World | Level |
-| ServerWorld | ServerLevel |
-| TileEntity | BlockEntity |
-| ChestTileEntity | ChestBlockEntity |
-| LockableTileEntity | BaseContainerBlockEntity |
-| HopperTileEntity | HopperBlockEntity |
-| AbstractFurnaceTileEntity | AbstractFurnaceBlockEntity |
-| PlayerEntity | Player |
-| ServerPlayerEntity | ServerPlayer |
-| Container | AbstractContainerMenu |
-| ContainerType | MenuType |
-| ItemGroup | CreativeModeTab (event-based) |
-| Chunk | LevelChunk |
-| ChunkPrimer | ProtoChunk |
-| ChunkManager | ChunkMap |
-| Template | StructureTemplate |
-| PistonBlockStructureHelper | PistonStructureResolver |
-| CompoundNBT | CompoundTag |
-| PacketBuffer | FriendlyByteBuf |
-| MatrixStack | PoseStack |
-| ClippingHelper | Frustum |
-| ScreenManager | MenuScreens |
-
-## Capability System
-- `@CapabilityInject` removed → use `CapabilityManager.get(new CapabilityToken<>(){})`
-- `Capability.IStorage` removed → serialization handled directly by `ICapabilitySerializable`
-- `CapabilityManager.INSTANCE.register()` removed → use `RegisterCapabilitiesEvent`
-- `CapabilityItemHandler.ITEM_HANDLER_CAPABILITY` → `ForgeCapabilities.ITEM_HANDLER`
-- `CapabilityStorage.java` and `EmptyCapabilityStorage.java` deleted
-
-## Creative Tabs
-- `ItemGroup` anonymous class removed
-- New `LocksCreativeTabs.java` using `DeferredRegister<CreativeModeTab>` with builder pattern
-- Items added via `displayItems()` callback, not `Item.Properties.tab()`
-
-## Damage Types
-- `DamageSource` constructors removed → data-driven via `data/locks/damage_type/shock.json`
-- `bypassArmor()` → add to `data/minecraft/tags/damage_type/bypasses_armor.json`
-- Runtime: `LocksDamageSources.shock(level)` creates source from registry
-
-## Loot Table Injection
-- Original: Mixin on `LootTableManager` + manual GSON deserialization + pool merging
-- New: `LootTableLoadEvent` handler parses inject JSON pools via `Deserializers.createLootTableSerializer()` GSON
-- Pools added via `e.getTable().addPool(pool)` from Forge's mutable LootTable
-- Deleted mixins: `LootTableManagerMixin`, `LootTableAccessor`, `LootPoolAccessor`, `ForgeHooksAccessor`
-- Deleted utilities: `LocksUtil.resourceManager`, `LocksUtil.lootTableFrom()`, `LocksUtil.mergeEntries()`
-
-## World Generation
-- `BiomeLoadingEvent` removed → JSON biome modifier at `data/locks/forge/biome_modifier/`
-- `LocksConfiguredFeatures.java` and `LocksConfiguredPlacements.java` deleted → JSON data files
-- `Placement<NoPlacementConfig>` → `PlacementModifier` with Codec
-- `Feature.place(ISeedReader, ChunkGenerator, Random, BlockPos, Config)` → `Feature.place(FeaturePlaceContext<Config>)`
-- Feature/placement registered via JSON `configured_feature` and `placed_feature`
-- `java.util.Random` → `net.minecraft.util.RandomSource` in config/utility methods
-
-## Rendering (Client)
-- `GuiGraphics` replaces direct `PoseStack`/`AbstractGui` rendering in screens
-- `render(PoseStack, ...)` → `render(GuiGraphics, ...)`
-- Mojang math library → JOML (`Matrix4f`, `Vector3f`, `Vector4f`)
-- `IRenderTypeBuffer` → `MultiBufferSource`
-- `ActiveRenderInfo` → `Camera`
-- `DefaultVertexFormats` → `DefaultVertexFormat`
-- `LineState` → `RenderStateShard.LineStateShard`
-- `RenderType.create()` 5-param (package-private) → use 7-param overload (AT'd by Forge)
-- `Options.renderDistance` field → `Options.renderDistance().get()` (`OptionInstance<Integer>`)
-- `AbstractContainerScreen.tick()` now final → override `containerTick()` instead
-
-## Menu/Container System
-- `LocksContainerTypes` → `LocksMenuTypes`
-- `IForgeMenuType.regular()` → `IForgeMenuType.create()`
-- `AbstractContainerMenu.quickMoveStack()` now abstract, must be overridden
-- `SpecialRecipeSerializer` → `SimpleCraftingRecipeSerializer`
-- `Item.is(TagKey)` removed → use `ItemStack.is(TagKey)` instead
-
-## Config Events
-- `ModConfig.ModConfigEvent` (inner class) → `net.minecraftforge.fml.event.config.ModConfigEvent` (top-level)
-
-## Networking
-- `net.minecraftforge.fml.network.*` → `net.minecraftforge.network.*`
-- `PacketBuffer` → `FriendlyByteBuf`
-- `ServerChunkCache.chunkMap.getPlayers()` now returns `List<ServerPlayer>` (was `Stream`)
-- SimpleChannel API unchanged
-
-## Entity Level Access
-- `entity.level` (field) → `entity.level()` (method) everywhere
-
-## Mixin Targets
-- 4 loot-related mixins deleted (replaced by event)
-- 14 mixins renamed to match 1.20.1 class names
-- Method descriptors simplified to bare names for better SRG mapping compatibility
-- `StructureTemplate.fillFromWorld` 3rd param changed from `BlockPos` to `Vec3i`
-- `StructureTemplate.load` gained `HolderGetter<Block>` parameter
-- `LevelChunk` constructor gained `PostLoadProcessor` parameter
-- `ChunkMap.playerLoadedChunk` signature changed (MutableObject wrapper)
-- `PistonStructureResolver` moved to `net.minecraft.world.level.block.piston` package
-
-## Access Transformers
-- AT entries MUST use SRG (intermediary) names (e.g., `m_113006_`, `f_109442_`), NOT official mapped names
-- Removed `LootTableManager.GSON` and `WorldDecoratingHelper.level` entries
-- Added `PistonStructureResolver` (f_60409_, f_60412_), `Explosion` (f_46012_), `Frustum` (m_113006_), `LevelRenderer` (f_109442_), `GameRenderer` (m_109141_) entries
-- `RenderType.create` 7-param version is already AT'd by Forge's parent AT
+Tests run under ModDevGradle's game/mod bootstrap. Pure policy tests, components, saved-data migration, inventory handling and payload codecs are automated. Datapack registries and actual gameplay require runtime checks. The original design document in `docs/LOCKS_REFORGED_NEOFORGE_PORT.md` is historical; this file and the audit report describe the current implementation.

@@ -208,4 +208,15 @@ public class LocksItemDataTest
 		assertEquals(5, LocksItemData.getOrSetLength(stack, 5));
 		assertEquals(5, LocksItemData.getOrSetLength(stack, 9), "a baked length outranks a later registry default");
 	}
+	@org.junit.jupiter.api.Test
+	void wrongTypedLegacyCredentialNeverBecomesZero()
+	{
+		ItemStack stack = new ItemStack(melonslise.locks.common.init.LocksItems.KEY.get());
+		net.minecraft.nbt.CompoundTag legacy = new net.minecraft.nbt.CompoundTag();
+		legacy.putString("Id", "not-an-id");
+		stack.set(net.minecraft.core.component.DataComponents.CUSTOM_DATA, net.minecraft.world.item.component.CustomData.of(legacy));
+		org.junit.jupiter.api.Assertions.assertTrue(LocksItemData.getLockId(stack).isEmpty());
+		LocksItemData.migrateLegacy(stack);
+		org.junit.jupiter.api.Assertions.assertTrue(LocksItemData.getLockId(stack).isEmpty());
+	}
 }

@@ -35,7 +35,7 @@ public class LockPickingModeDecodeTest
 	{
 		ItemStack stack = new ItemStack(LocksItems.IRON_LOCK.get());
 		LocksItemData.setLockId(stack, 1001);
-		return new Lockable(new Cuboid6i(1, -60, 2, 2, -59, 4), new Lock(1001, 5, true), Transform.NORTH_MID, stack, 1001);
+		return new Lockable(new Cuboid6i(1, -60, 2, 2, -59, 4), Lock.generate(1001, 5, true, new java.util.Random(123)), Transform.NORTH_MID, stack, 1001);
 	}
 
 	/** The bytes LockPickingContainer.Writer produces, with the mode byte overridable to a hostile value. */

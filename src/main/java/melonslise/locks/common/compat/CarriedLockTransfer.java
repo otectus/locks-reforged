@@ -1,6 +1,9 @@
 package melonslise.locks.common.compat;
 
 import java.util.List;
+import java.util.Set;
+import java.util.LinkedHashSet;
+import melonslise.locks.Locks;
 import java.util.stream.Collectors;
 
 import melonslise.locks.common.storage.LockableHandler;
@@ -55,14 +58,23 @@ public final class CarriedLockTransfer
 			return;
 
 		LockableHandler handler = LocksLevelServices.get(level);
+		if (handler == null)
+			return;
 		HolderLookup.Provider provider = level.registryAccess();
-		ListTag list = new ListTag();
-		for (Lockable lkb : lockables)
-			list.add(Lockable.toNbt(provider, lkb));
-
 		CompoundTag data = be.getPersistentData();
+		ListTag list = data.getList(KEY_LOCKABLES, Tag.TAG_COMPOUND).copy();
+		// A previous placement may have retained rejected entries. Keep those entries and
+		// their coordinate basis when picking up a block with newly attached live locks.
+		BlockPos origin = list.isEmpty() ? pickupPos : BlockPos.of(data.getLong(KEY_ORIGIN));
+		for (Lockable lkb : lockables)
+		{
+			Cuboid6i box = lkb.bb.offset(origin.getX() - pickupPos.getX(),
+				origin.getY() - pickupPos.getY(), origin.getZ() - pickupPos.getZ());
+			list.add(Lockable.toNbt(provider, movedCopy(lkb, box)));
+		}
+
 		data.put(KEY_LOCKABLES, list);
-		data.putLong(KEY_ORIGIN, pickupPos.asLong());
+		data.putLong(KEY_ORIGIN, origin.asLong());
 
 		for (Lockable lkb : lockables)
 			handler.remove(lkb.id);
@@ -91,30 +103,63 @@ public final class CarriedLockTransfer
 
 		LockableHandler handler = LocksLevelServices.get(level);
 		HolderLookup.Provider provider = level.registryAccess();
+		if (handler == null)
+			return;
+
 		ListTag list = data.getList(KEY_LOCKABLES, Tag.TAG_COMPOUND);
+		Set<Integer> failed = new LinkedHashSet<>();
 		int restored = 0;
 		for (int i = 0; i < list.size(); ++i)
 		{
-			Lockable original = Lockable.fromNbt(provider, list.getCompound(i));
-			Cuboid6i newBox = original.bb.offset(dx, dy, dz);
-			Lockable moved = movedCopy(original, newBox);
-			if (handler.add(moved))
+			try
 			{
-				++restored;
+				Lockable original = Lockable.fromNbt(provider, list.getCompound(i));
+				Cuboid6i newBox = original.bb.offset(dx, dy, dz);
+				Lockable moved = movedCopy(original, newBox);
+				if (!moved.stack.isEmpty() && handler.add(moved))
+				{
+					++restored;
+				}
+				else
+				{
+					// add() rejects on unloaded target chunks, an overlapping lockable, or over-volume.
+					failed.add(i);
+					Locks.LOGGER.warn("[CarryOn] Failed to restore lockable id={} at {} (handler rejected add); keeping it on the carried block", moved.id, placePos);
+				}
 			}
-			else
+			catch(Exception ex)
 			{
-				// add() rejects on unloaded target chunks, an overlapping lockable, or over-volume.
-				// For a freshly placed single block this should not happen; log so the lock isn't lost silently.
-				CarryOnCompat.log("Failed to restore lockable id={} at {} (handler rejected add)", moved.id, placePos);
+				failed.add(i);
+				Locks.LOGGER.warn("[CarryOn] Retaining unreadable lockable at {} for recovery: {}", placePos, ex.toString());
 			}
 		}
 
-		data.remove(KEY_LOCKABLES);
-		data.remove(KEY_ORIGIN);
+		// Only the entries that were actually accepted leave the payload. Clearing it unconditionally — as this
+		// did before — permanently destroyed any lockable the handler refused.
+		ListTag retained = retain(list, failed);
+		if (retained.isEmpty())
+		{
+			data.remove(KEY_LOCKABLES);
+			data.remove(KEY_ORIGIN);
+		}
+		else
+		{
+			// The origin stays untouched so a later placement offsets the retained boxes from the same base.
+			data.put(KEY_LOCKABLES, retained);
+			Locks.LOGGER.warn("[CarryOn] Retained {} lockable(s) on the carried block at {} for a later placement", retained.size(), placePos);
+		}
 		be.setChanged();
 
 		CarryOnCompat.log("Restored {} lockable(s) at {}", restored, placePos);
+	}
+
+	public static ListTag retain(ListTag original, Set<Integer> failedIndices)
+	{
+		ListTag retained = new ListTag();
+		for (int i = 0; i < original.size(); ++i)
+			if (failedIndices.contains(i))
+				retained.add(original.get(i));
+		return retained;
 	}
 
 	/** A copy of {@code original} at {@code newBox}, preserving its lock, transform, item and id (a move, not a re-lock). */

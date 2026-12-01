@@ -81,12 +81,23 @@ public class LegacyStacksTest
 	void aTagFromTheCurrentVersionIsReturnedUntouched()
 	{
 		// Callers run every nested stack through fix() unconditionally, so the no-op path has to be a no-op.
-		CompoundTag now = fixture("enchanted_lock.snbt");
+		CompoundTag now = fix(fixture("enchanted_lock.snbt"));
 		int current = LegacyStacks.currentDataVersion();
 		assertTrue(now == LegacyStacks.fix(FIXER, now, current, current));
 		assertTrue(now == LegacyStacks.fix(FIXER, now, 0, current), "an unknown from-version must not be guessed at");
 		CompoundTag empty = new CompoundTag();
 		assertTrue(empty == LegacyStacks.fix(FIXER, empty, LegacyStacks.DATA_VERSION_1_20_1, current));
+	}
+
+	@Test
+	void legacyNestedStacksAreFixedEvenAfterTheEnclosingChunkVersionWasUpgraded()
+	{
+		CompoundTag legacy = fixture("enchanted_lock.snbt");
+		int current = LegacyStacks.currentDataVersion();
+		CompoundTag fixed = LegacyStacks.fix(FIXER, legacy, current, current);
+		assertTrue(fixed.contains("components", Tag.TAG_COMPOUND));
+		assertFalse(fixed.contains("Count"));
+		assertTrue(LegacyStacks.fix(FIXER, legacy, 0, current).contains("components"));
 	}
 
 	// --- (a) an enchanted lock ---
@@ -200,7 +211,7 @@ public class LegacyStacksTest
 	@Test
 	void aLegacyEntryCarriesNoVersionAndAMigratedOneDoes()
 	{
-		// Absent Version is how the migration recognises a pre-1.8.0 entry; a re-saved one must never be re-read.
+		// Absent Version is how the migration recognises a legacy Forge entry; a re-saved one must never be re-read.
 		CompoundTag entry = fixture("chunk_forge_caps.snbt")
 			.getCompound(LegacyChunkMigration.KEY_FORGE_CAPS)
 			.getList(LegacyChunkMigration.KEY_LEGACY_STORAGE, Tag.TAG_COMPOUND)

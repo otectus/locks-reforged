@@ -1,25 +1,24 @@
 {
-	"required": true,
-	"package": "melonslise.locks.mixin",
-	"compatibilityLevel": "JAVA_21",
-	"mixins":
-	[
-		"ChestBlockMixin",
-		"DoorBlockMixin",
-		"ExplosionDamageCalculatorMixin",
-		"HopperBlockEntityMixin",
-		"LevelMixin",
-		"PistonBlockMixin",
-		"PistonStructureResolverMixin",
-		"ServerLevelMixin",
-		"StructureTemplateMixin"
-	],
-	"client":
-	[
-	],
-	"injectors":
-	{
-		"defaultRequire": 1
-	},
-	"minVersion": "0.8"
+  "required": true,
+  "package": "melonslise.locks.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "ChestBlockMixin",
+    "DoorBlockMixin",
+    "ExplosionDamageCalculatorMixin",
+    "HopperBlockEntityMixin",
+    "LevelMixin",
+    "PistonBlockMixin",
+    "PistonStructureResolverMixin",
+    "ServerLevelMixin",
+    "StructureTemplateMixin",
+    "EnchantmentHelperMixin",
+    "EnchantedBookTradeMixin",
+    "VillagerTradingManagerAccessor"
+  ],
+  "client": [],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "minVersion": "0.8"
 }

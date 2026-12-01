@@ -23,6 +23,7 @@ import melonslise.locks.common.storage.LockableHandler;
 import melonslise.locks.common.storage.LocksLevelServices;
 import melonslise.locks.common.storage.Selection;
 import melonslise.locks.common.util.Lockable;
+import melonslise.locks.common.util.SwingProgress;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -83,7 +84,11 @@ public final class LocksClientGameEvents
 	@SubscribeEvent
 	public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut e)
 	{
-		LocksLevelServices.clearAll();
+		if(e.getPlayer() != null)
+			LocksLevelServices.clear(e.getPlayer().level());
+		tooltipLockable = null;
+		cachedEnchantStack = null;
+		cachedEnchantNames = null;
 	}
 
 	@SubscribeEvent
@@ -122,13 +127,20 @@ public final class LocksClientGameEvents
 		if(holdingPick(mc.player) && !LocksServerConfig.HIDE_HUD_TOOLTIP.get())
 		{
 			PoseStack mtx = gui.pose();
-			Vector3f vec = LocksClientUtil.worldToScreen(tooltipLockable.getLockState(mc.level).pos, delta.getGameTimeDeltaPartialTick(true));
+			Lockable.State state = tooltipLockable.getLockState(mc.level);
+			if(state == null)
+			{
+				tooltipLockable = null;
+				return;
+			}
+			Vector3f vec = LocksClientUtil.worldToScreen(state.pos, delta.getGameTimeDeltaPartialTick(true));
 			if (vec.z < 0f)
 			{
 				mtx.pushPose();
 				mtx.translate(vec.x, vec.y, 0f);
 				List<Component> tooltipLines = tooltipLockable.stack.getTooltipLines(Item.TooltipContext.of(mc.level), mc.player, mc.options.advancedItemTooltips ? TooltipFlag.Default.ADVANCED : TooltipFlag.Default.NORMAL);
 				filterEnchantmentLines(tooltipLockable.stack, tooltipLines);
+				gui.flush();
 				renderHudTooltip(mtx, Lists.transform(tooltipLines, Component::getVisualOrderText), mc.font);
 				mtx.popPose();
 			}
@@ -199,7 +211,7 @@ public final class LocksClientGameEvents
 			if(state.tr.face != AttachFace.WALL)
 				mtx.mulPose(LOCK_ROT_X.rotationX((float) Math.toRadians(90f)));
 			mtx.translate(0d, 0.1d, 0d);
-			mtx.mulPose(LOCK_ROT_Z.rotationZ((float) Math.toRadians(Mth.sin(LocksClientUtil.cubicBezier1d(1f, 1f, LocksClientUtil.lerp(lkb.maxSwingTicks - lkb.oldSwingTicks, lkb.maxSwingTicks - lkb.swingTicks, pt) / lkb.maxSwingTicks) * lkb.maxSwingTicks / 5f * 3.14f) * 10f)));
+			mtx.mulPose(LOCK_ROT_Z.rotationZ((float) Math.toRadians(Mth.sin(LocksClientUtil.cubicBezier1d(1f, 1f, SwingProgress.normalized(lkb.oldSwingTicks, lkb.swingTicks, lkb.maxSwingTicks, pt)) * lkb.maxSwingTicks / 5f * 3.14f) * 10f)));
 			mtx.translate(0d, -0.1d, 0d);
 			mtx.scale(0.5f, 0.5f, 0.5f);
 			int light = LevelRenderer.getLightColor(mc.level, mut.set(state.pos.x, state.pos.y, state.pos.z));
@@ -218,11 +230,10 @@ public final class LocksClientGameEvents
 		if(pos == null)
 			return;
 		BlockPos pos1 = mc.hitResult instanceof BlockHitResult ? ((BlockHitResult) mc.hitResult).getBlockPos() : pos;
-		boolean allow = Math.abs(pos.getX() - pos1.getX()) * Math.abs(pos.getY() - pos1.getY()) * Math.abs(pos.getZ() - pos1.getZ()) <= LocksServerConfig.MAX_LOCKABLE_VOLUME.get() && LocksServerConfig.canLock(mc.level, pos1);
+		boolean allow = (Math.abs((long) pos.getX() - pos1.getX()) + 1) * (Math.abs((long) pos.getY() - pos1.getY()) + 1) * (Math.abs((long) pos.getZ() - pos1.getZ()) + 1) <= LocksServerConfig.MAX_LOCKABLE_VOLUME.get() && LocksServerConfig.canLock(mc.level, pos1);
 		// Same as above
 		LevelRenderer.renderLineBox(mtx, buf.getBuffer(LocksRenderTypes.OVERLAY_LINES), Math.min(pos.getX(), pos1.getX()) - o.x, Math.min(pos.getY(), pos1.getY()) - o.y, Math.min(pos.getZ(), pos1.getZ()) - o.z, Math.max(pos.getX(), pos1.getX()) + 1d - o.x, Math.max(pos.getY(), pos1.getY()) + 1d - o.y, Math.max(pos.getZ(), pos1.getZ()) + 1d - o.z, allow ? 0f : 1f, allow ? 1f : 0f, 0f, 0.5f);
-		RenderSystem.disableDepthTest();
-		buf.endBatch();
+		buf.endBatch(LocksRenderTypes.OVERLAY_LINES);
 	}
 
 	// Taken from Screen and modified to draw and fancy line and square and removed color recalculation

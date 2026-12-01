@@ -2,7 +2,6 @@ package melonslise.locks.common.item;
 
 import java.util.List;
 
-import javax.annotation.Nullable;
 
 import melonslise.locks.Locks;
 import melonslise.locks.common.config.LocksServerConfig;
@@ -11,11 +10,9 @@ import melonslise.locks.common.init.LocksEnchantments;
 import melonslise.locks.common.init.LocksTagHelper;
 import melonslise.locks.common.util.Lockable;
 import net.minecraft.ChatFormatting;
-import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -26,7 +23,6 @@ import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
-import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
 public class LockPickItem extends Item
 {
@@ -59,23 +55,13 @@ public class LockPickItem extends Item
 	{
 		float strength = getStrength(stack);
 		if(LocksServerConfig.ENABLE_ATTUNEMENT.get())
-			strength += LocksEnchantments.getLevel(serverProvider(), LocksEnchantments.ATTUNEMENT, stack) * (float) (double) LocksServerConfig.ATTUNEMENT_STRENGTH_PER_LEVEL.get();
+			strength += LocksEnchantments.getLevel( LocksEnchantments.ATTUNEMENT, stack) * (float) (double) LocksServerConfig.ATTUNEMENT_STRENGTH_PER_LEVEL.get();
 		return strength > cmp * 0.25f;
 	}
 
 	public static boolean canPick(ItemStack stack, Lockable lkb)
 	{
-		return canPick(stack, LocksServerConfig.ENABLE_COMPLEXITY.get() ? LocksEnchantments.getLevel(serverProvider(), LocksEnchantments.COMPLEXITY, lkb.stack) : 0);
-	}
-
-	// Enchantment holders live in a world's registry access, which these two static entry points are not given.
-	// Phase 5/6 hands the caller's Level down instead; until then the running server's registries stand in, and a
-	// client with none reads every level as 0.
-	@Nullable
-	private static HolderLookup.Provider serverProvider()
-	{
-		MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
-		return server == null ? null : server.registryAccess();
+		return canPick(stack, LocksServerConfig.ENABLE_COMPLEXITY.get() ? LocksEnchantments.getLevel( LocksEnchantments.COMPLEXITY, lkb.stack) : 0);
 	}
 
 	// Every pick tier carries durability as of 1.7.3, so this is no longer netherite-only. A definition
@@ -145,7 +131,7 @@ public class LockPickItem extends Item
 		return MAX_STACK_SIZE;
 	}
 
-	// Fires on every stack that is constructed or loaded, so a pre-1.8.0 pick's Strength converts on first read.
+	// Fires on every stack that is constructed or loaded, so a legacy Forge pick's Strength converts on first read.
 	@Override
 	public void verifyComponentsAfterLoad(ItemStack stack)
 	{
