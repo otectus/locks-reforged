@@ -7,6 +7,9 @@ import java.util.regex.Pattern;
 import com.google.common.collect.Lists;
 
 import melonslise.locks.Locks;
+import melonslise.locks.common.enchantment.AcquisitionSource;
+import melonslise.locks.common.enchantment.EnchantmentPolicy;
+import melonslise.locks.common.enchantment.LocksEnchantmentKind;
 import melonslise.locks.common.init.LocksBlockTags;
 import melonslise.locks.common.steel.SteelMaterialMode;
 import net.minecraft.core.BlockPos;
@@ -16,7 +19,6 @@ import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
-import melonslise.locks.common.init.LocksEnchantments;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.neoforged.neoforge.common.ModConfigSpec;
@@ -40,6 +42,7 @@ public class LocksServerConfig
 	public static final ModConfigSpec.BooleanValue HIDE_HUD_ENCHANTMENTS;
 	public static final ModConfigSpec.BooleanValue HIDE_HUD_TOOLTIP;
 
+	public static final ModConfigSpec.BooleanValue ENABLE_LOCKS_ENCHANTMENTS;
 	public static final ModConfigSpec.BooleanValue ENABLE_SHOCKING;
 	public static final ModConfigSpec.BooleanValue ENABLE_STURDY;
 	public static final ModConfigSpec.BooleanValue ENABLE_COMPLEXITY;
@@ -75,6 +78,19 @@ public class LocksServerConfig
 	public static final ModConfigSpec.BooleanValue SHOCKING_ON_UNAUTHORIZED_INTERACTION;
 	public static final ModConfigSpec.BooleanValue SHOCKING_ON_BLOCK_BREAK_ATTEMPT;
 
+	// Enchantment acquisition (frequency, not strength). Indexed by AcquisitionSource / LocksEnchantmentKind ordinal.
+	private static final ModConfigSpec.BooleanValue[] SOURCE_ENABLED = new ModConfigSpec.BooleanValue[AcquisitionSource.values().length];
+	private static final ModConfigSpec.DoubleValue[] SOURCE_APPEARANCE_MULTIPLIER = new ModConfigSpec.DoubleValue[AcquisitionSource.values().length];
+	private static final ModConfigSpec.DoubleValue[] ACQUISITION_WEIGHT_MULTIPLIER = new ModConfigSpec.DoubleValue[LocksEnchantmentKind.values().length];
+	public static final ModConfigSpec.DoubleValue TRADER_LOCK_ENCHANT_CHANCE;
+
+	// /locks command budgets
+	public static final ModConfigSpec.IntValue MAX_REGION_VOLUME;
+	public static final ModConfigSpec.IntValue MAX_REGION_CHUNKS;
+	public static final ModConfigSpec.IntValue MAX_AFFECTED_RECORDS;
+	// Hard ceilings for the budgets above. A config value can never raise a command past these.
+	public static final int HARD_MAX_REGION_VOLUME = 16_777_216, HARD_MAX_REGION_CHUNKS = 1024, HARD_MAX_AFFECTED_RECORDS = 16_384;
+
 	public static final ModConfigSpec.BooleanValue NETHERITE_PICK_UNBREAKABLE;
 	public static final ModConfigSpec.BooleanValue ALLOW_ITEMLESS_LOCK_PICKING;
 
@@ -98,8 +114,10 @@ public class LocksServerConfig
 	public static final ModConfigSpec.BooleanValue CARRYON_DENY_PARTIAL_MULTIBLOCK;
 	public static final ModConfigSpec.BooleanValue CARRYON_LOG_TRANSFERS;
 
-	public static Pattern[] lockableBlocks;
-	public static List<TagKey<Block>> lockableTags;
+	// Rebuilt whole on every server-config load and published through volatile fields, because world generation reads
+	// them from worker threads (generated locks must be lockable blocks, see canLock(BlockState)).
+	public static volatile Pattern[] lockableBlocks;
+	public static volatile List<TagKey<Block>> lockableTags;
 	public static String[][] lootTablePatterns;
 
 	static
@@ -155,7 +173,15 @@ public class LocksServerConfig
 			.define("Hide HUD Tooltip", false);
 		cfg.pop();
 
-		cfg.comment("Enable or disable individual lock enchantments. Disabled enchantments will not appear in the enchanting table, trades, or loot, and their effects will be ignored on existing items.").push("Enchantments");
+		cfg.comment("Enable or disable lock enchantments. An enchantment is effectively enabled only when 'Enable Locks Enchantments'",
+				"AND its own 'Enable ...' switch are both true. A disabled enchantment enters no random acquisition pool, has no",
+				"effect on existing locks, lock picks or books (including ones created by commands or other mods), and cannot be",
+				"newly added or raised at an anvil. Its registry entry and every item's NBT are kept, so re-enabling it restores the",
+				"saved enchantment; repairing or renaming an item that carries it still works.",
+				"Changes apply when the config reloads; any open lock-picking screen is closed so it cannot run on the old rules.").push("Enchantments");
+		ENABLE_LOCKS_ENCHANTMENTS = cfg
+			.comment("Master switch for all twelve Locks Reforged enchantments. false disables every one of them as described above.")
+			.define("Enable Locks Enchantments", true);
 		ENABLE_SHOCKING = cfg
 			.comment("Damages the player when a lock pick breaks")
 			.define("Enable Shocking", true);
@@ -260,6 +286,46 @@ public class LocksServerConfig
 			.define("Shocking Triggers On Block Break Attempt", false);
 		cfg.pop(); // Shocking
 
+		cfg.comment("How OFTEN enabled Locks Reforged enchantments appear through random acquisition. These settings never change",
+				"effect strength (that is [Enchantments.Lock Pick] and [Enchantments.Shocking]) and never disable an effect.",
+				"  effective weight = source baseline weight x source 'Appearance Multiplier' x the enchantment's entry in",
+				"                     [Enchantments.Acquisition.\"Acquisition Weight Multipliers\"]",
+				"Multipliers are weights, not percentages: a candidate's chance is its weight divided by the total weight of every",
+				"candidate in that pool. With weights 1 and 3 the two are picked about 25% and 75% of the time, and multiplying",
+				"every candidate by the same factor changes nothing. 0 excludes the enchantment (or the whole source) from random",
+				"acquisition while its effect keeps working on items that already carry it.",
+				"Weighted sources (enchanting_table, enchant_with_levels loot, wandering_trader_locks, generated_locks) start from",
+				"each enchantment's rarity weight; uniform sources (villager_books, enchant_randomly loot) start from an equal",
+				"weight for every candidate. Vanilla and other mods' enchantments keep their odds relative to each other.",
+				"At the defaults every source behaves exactly as before. Settings apply to future rolls only: explored loot, placed",
+				"locks and saved villager trades are never rerolled. Valid multipliers are finite values from 0.0 to 100.0.").push("Acquisition");
+		pushSource(cfg, AcquisitionSource.ENCHANTING_TABLE, "Enchanting table offers for locks, lock picks and books.");
+		cfg.pop();
+		pushSource(cfg, AcquisitionSource.RANDOM_LOOT, "Loot-table functions enchant_with_levels and enchant_randomly, including random enchanted books",
+			"(dungeon books, fishing and similar). A fixed enchant_randomly list in a datapack is reweighted too, and a disabled",
+			"enchantment is removed from it; items with set NBT or set_enchantments are administrator-authored and untouched.");
+		cfg.pop();
+		pushSource(cfg, AcquisitionSource.VILLAGER_BOOKS, "Newly generated librarian enchanted-book offers. Existing offers are never changed. If no candidate",
+			"remains the librarian simply offers no book trade in that slot.");
+		cfg.pop();
+		pushSource(cfg, AcquisitionSource.WANDERING_TRADER_LOCKS, "Enchantments on newly generated wandering-trader lock offers. Whether locks are sold at all is",
+			"[Trades.\"Wandering Trader\"] 'Enable Wandering Trader Lock Trades', not this switch.");
+		TRADER_LOCK_ENCHANT_CHANCE = cfg
+			.comment("Chance that a newly created wandering-trader lock offer tries to enchant its lock. 1.0 keeps the previous",
+				"always-enchanted offers. A lock that ends up without enchantments is sold at its plain base price, without",
+				"the enchantment surcharge.")
+			.defineInRange("Lock Enchant Chance", 1.0d, 0.0d, 1.0d);
+		cfg.pop();
+		pushSource(cfg, AcquisitionSource.GENERATED_LOCKS, "Enchantments on locks placed by world generation (chests, barrels and doors). How often a",
+			"generated lock attempts enchantment at all is 'Generation Enchant Chance' in locks-common.toml.");
+		cfg.pop();
+		cfg.comment("Per-enchantment acquisition weight inside every eligible random pool. 0 means never randomly acquired;",
+			"the effect still works on items that already have it. Disable an enchantment entirely with its 'Enable' switch.").push("Acquisition Weight Multipliers");
+		for(LocksEnchantmentKind kind : LocksEnchantmentKind.values())
+			ACQUISITION_WEIGHT_MULTIPLIER[kind.ordinal()] = cfg.defineInRange(kind.label, 1.0d, 0.0d, 100.0d);
+		cfg.pop(); // Acquisition Weight Multipliers
+		cfg.pop(); // Acquisition
+
 		cfg.pop();
 
 		NETHERITE_PICK_UNBREAKABLE = cfg
@@ -316,6 +382,20 @@ public class LocksServerConfig
 		cfg.pop(); // Wandering Trader
 		cfg.pop(); // Trades
 
+		cfg.comment("Limits for the /locks administrative commands (permission level 2: operators, the console, command blocks",
+				"and datapack functions). Commands only act on chunks that are already loaded, and they check every limit and",
+				"every chunk before changing anything, so a refused command leaves every lock exactly as it was.").push("Commands");
+		MAX_REGION_VOLUME = cfg
+			.comment("Largest region, in blocks, that '/locks area ...' may select (endpoints inclusive). Hard maximum " + HARD_MAX_REGION_VOLUME + ".")
+			.defineInRange("Max Region Volume", 1_048_576, 1, HARD_MAX_REGION_VOLUME);
+		MAX_REGION_CHUNKS = cfg
+			.comment("Most chunk columns '/locks area ...' may touch. Hard maximum " + HARD_MAX_REGION_CHUNKS + ".")
+			.defineInRange("Max Region Chunks", 64, 1, HARD_MAX_REGION_CHUNKS);
+		MAX_AFFECTED_RECORDS = cfg
+			.comment("Most lock records one command may change. Hard maximum " + HARD_MAX_AFFECTED_RECORDS + ".")
+			.defineInRange("Max Affected Records", 1024, 1, HARD_MAX_AFFECTED_RECORDS);
+		cfg.pop(); // Commands
+
 		cfg.comment("Integration with other mods. These sections only take effect when the relevant mod is installed.").push("Compatibility");
 		cfg.comment("Carry On lets players pick up and carry blocks (including containers). These options control how locks are moved with a carried block.").push("CarryOn");
 		CARRYON_ENABLE = cfg
@@ -362,7 +442,7 @@ public class LocksServerConfig
 			if(!tags.contains(tag))
 				tags.add(tag);
 		}
-		lockableTags = tags;
+		lockableTags = List.copyOf(tags);
 
 		lootTablePatterns = LOOT_TABLE_PATTERNS.get().stream()
 			.map(s -> {
@@ -373,23 +453,57 @@ public class LocksServerConfig
 			}).toArray(String[][]::new);
 	}
 
-	// Enchantments are data-driven in 1.21, so the toggle is keyed on the registry key rather than on a
-	// registry object identity that no longer exists at config time.
+	// The section is left open so a source can define extra keys beside its two shared ones; the caller pops it.
+	private static void pushSource(ModConfigSpec.Builder cfg, AcquisitionSource source, String... comment)
+	{
+		cfg.comment(comment).push(source.id);
+		SOURCE_ENABLED[source.ordinal()] = cfg
+			.comment("false removes every Locks Reforged enchantment from this source's random pool. Effects are unaffected.")
+			.define("Enabled", true);
+		SOURCE_APPEARANCE_MULTIPLIER[source.ordinal()] = cfg
+			.comment("Multiplies the weight of every Locks Reforged enchantment in this source relative to the other candidates.")
+			.defineInRange("Appearance Multiplier", 1.0d, 0.0d, 100.0d);
+	}
+
+	/** The existing individual 'Enable ...' switch for one enchantment. */
+	public static ModConfigSpec.BooleanValue enableSwitch(LocksEnchantmentKind kind)
+	{
+		return switch(kind)
+		{
+			case SHOCKING -> ENABLE_SHOCKING;
+			case STURDY -> ENABLE_STURDY;
+			case COMPLEXITY -> ENABLE_COMPLEXITY;
+			case SILENT -> ENABLE_SILENT;
+			case AUTO_PICK -> ENABLE_AUTO_PICK;
+			case REINFORCED -> ENABLE_REINFORCED;
+			case AWARENESS -> ENABLE_AWARENESS;
+			case FINESSE -> ENABLE_FINESSE;
+			case ATTUNEMENT -> ENABLE_ATTUNEMENT;
+			case GROUNDED -> ENABLE_GROUNDED;
+			case QUIET_HAND -> ENABLE_QUIET_HAND;
+			case LAST_CATCH -> ENABLE_LAST_CATCH;
+		};
+	}
+
+	public static ModConfigSpec.DoubleValue acquisitionWeightMultiplier(LocksEnchantmentKind kind)
+	{
+		return ACQUISITION_WEIGHT_MULTIPLIER[kind.ordinal()];
+	}
+
+	public static ModConfigSpec.BooleanValue sourceEnabled(AcquisitionSource source)
+	{
+		return SOURCE_ENABLED[source.ordinal()];
+	}
+
+	public static ModConfigSpec.DoubleValue sourceAppearanceMultiplier(AcquisitionSource source)
+	{
+		return SOURCE_APPEARANCE_MULTIPLIER[source.ordinal()];
+	}
+
+	/** Effective enablement (master AND individual switch). Kept for callers predating {@link EnchantmentPolicy}. */
 	public static boolean isEnchantmentEnabled(ResourceKey<Enchantment> key)
 	{
-		if (key.equals(LocksEnchantments.SHOCKING)) return SPEC.isLoaded() ? ENABLE_SHOCKING.get() : ENABLE_SHOCKING.getDefault();
-		if (key.equals(LocksEnchantments.STURDY)) return SPEC.isLoaded() ? ENABLE_STURDY.get() : ENABLE_STURDY.getDefault();
-		if (key.equals(LocksEnchantments.COMPLEXITY)) return SPEC.isLoaded() ? ENABLE_COMPLEXITY.get() : ENABLE_COMPLEXITY.getDefault();
-		if (key.equals(LocksEnchantments.SILENT)) return SPEC.isLoaded() ? ENABLE_SILENT.get() : ENABLE_SILENT.getDefault();
-		if (key.equals(LocksEnchantments.AUTO_PICK)) return SPEC.isLoaded() ? ENABLE_AUTO_PICK.get() : ENABLE_AUTO_PICK.getDefault();
-		if (key.equals(LocksEnchantments.REINFORCED)) return SPEC.isLoaded() ? ENABLE_REINFORCED.get() : ENABLE_REINFORCED.getDefault();
-		if (key.equals(LocksEnchantments.AWARENESS)) return SPEC.isLoaded() ? ENABLE_AWARENESS.get() : ENABLE_AWARENESS.getDefault();
-		if (key.equals(LocksEnchantments.FINESSE)) return SPEC.isLoaded() ? ENABLE_FINESSE.get() : ENABLE_FINESSE.getDefault();
-		if (key.equals(LocksEnchantments.ATTUNEMENT)) return SPEC.isLoaded() ? ENABLE_ATTUNEMENT.get() : ENABLE_ATTUNEMENT.getDefault();
-		if (key.equals(LocksEnchantments.GROUNDED)) return SPEC.isLoaded() ? ENABLE_GROUNDED.get() : ENABLE_GROUNDED.getDefault();
-		if (key.equals(LocksEnchantments.QUIET_HAND)) return SPEC.isLoaded() ? ENABLE_QUIET_HAND.get() : ENABLE_QUIET_HAND.getDefault();
-		if (key.equals(LocksEnchantments.LAST_CATCH)) return SPEC.isLoaded() ? ENABLE_LAST_CATCH.get() : ENABLE_LAST_CATCH.getDefault();
-		return true;
+		return EnchantmentPolicy.isEnabled(key);
 	}
 
 	public static boolean matchesLootTablePattern(ResourceLocation name)
@@ -404,12 +518,24 @@ public class LocksServerConfig
 
 	public static boolean canLock(Level world, BlockPos pos)
 	{
-		BlockState state = world.getBlockState(pos);
-		for(TagKey<Block> tag : lockableTags)
+		return canLock(world.getBlockState(pos));
+	}
+
+	/**
+	 * Whether 'Lockable Blocks' or 'Lockable Tags' allow locking this block. Reads only the state, so world generation
+	 * can ask without a level. False until the server config has loaded.
+	 */
+	public static boolean canLock(BlockState state)
+	{
+		List<TagKey<Block>> tags = lockableTags;
+		Pattern[] patterns = lockableBlocks;
+		if(tags == null || patterns == null)
+			return false;
+		for(TagKey<Block> tag : tags)
 			if(state.is(tag))
 				return true;
 		String name = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
-		for(Pattern p : lockableBlocks)
+		for(Pattern p : patterns)
 			if(p.matcher(name).matches())
 				return true;
 		return false;

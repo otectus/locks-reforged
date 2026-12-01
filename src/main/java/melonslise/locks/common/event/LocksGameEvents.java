@@ -72,6 +72,16 @@ import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.items.IItemHandler;
+import melonslise.locks.common.enchantment.EnchantmentPolicy;
+import melonslise.locks.common.command.LocksCommands;
+import melonslise.locks.common.worldgen.locks.GeneratedLockCoordinator;
+import melonslise.locks.common.worldgen.locks.GeneratedLockDiagnostics;
+import melonslise.locks.common.worldgen.locks.LootTableModelReloadListener;
+import net.minecraft.world.level.block.DoorBlock;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDestroyBlockEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
 /*
  * Game-bus handlers. Renamed from LocksForgeEvents; @EventBusSubscriber routes to the game bus on its own now, so
@@ -100,6 +110,13 @@ public final class LocksGameEvents
 	public static void addReloadListeners(AddReloadListenerEvent e)
 	{
 		e.addListener(new LockStatsReloadListener());
+		e.addListener(new LootTableModelReloadListener());
+	}
+
+	@SubscribeEvent
+	public static void registerCommands(RegisterCommandsEvent e)
+	{
+		LocksCommands.register(e.getDispatcher());
 	}
 
 	@SubscribeEvent
@@ -117,7 +134,8 @@ public final class LocksGameEvents
 				// Cache the overworld's secret before chunk IO can deserialize legacy locks in any dimension.
 				LocksSavedData data = level.getDataStorage().computeIfAbsent(LocksSavedData.FACTORY, LocksSavedData.NAME);
 				Lock.setMigrationSalt(data.getOrCreateComboSalt());
-				LootValueCalculator.precomputeAll(level.getServer());
+				// Loot tables and tags are loaded by now; this records which tables exist and logs how they were read.
+				LootValueCalculator.onServerDataReady(level.getServer());
 			}
 		}
 	}
@@ -136,7 +154,9 @@ public final class LocksGameEvents
 	{
 		LocksLevelServices.clearAll();
 		Lock.setMigrationSalt(0L);
-		LootValueCalculator.clearCache();
+		LootValueCalculator.clear();
+		GeneratedLockCoordinator.clear();
+		GeneratedLockDiagnostics.onServerStopped();
 		// Drop the steel snapshot so a stale state never leaks into the next world/server session.
 		NativeSteelPolicy.clear();
 	}
@@ -156,6 +176,10 @@ public final class LocksGameEvents
 
 		if (e.getUpdateCause() != TagsUpdatedEvent.UpdateCause.SERVER_DATA_LOAD)
 			return;
+
+		// After /reload: new loot tables and tags are in place. During the first load there is no server yet; the
+		// overworld's LevelEvent.Load covers that case.
+		LootValueCalculator.onServerDataReady(ServerLifecycleHooks.getCurrentServer());
 
 		Locks.LOGGER.info("Steel material mode: {}", mode);
 		Locks.LOGGER.info("Foreign ingots: {}", state.foreignIngots());
@@ -195,18 +219,66 @@ public final class LocksGameEvents
 		// draining the chunk executor (BlockableEventLoop#managedBlock), and getChunk(...,FULL,true) would re-park
 		// on the very future this thread is in the middle of completing -> permanent hang.
 		ChunkLockData storage = ChunkLockData.getExisting(ch);
-		if(storage == null)
-			return;
-		int chX = ch.getPos().x, chZ = ch.getPos().z;
-		LocksThreadUtil.runOnServerThread(level.getServer(), () ->
+		if(storage != null)
 		{
-			// Non-blocking staleness guard for the deferred (worker -> next-tick) path: the chunk may have unloaded
-			// before this task runs. hasChunk == ServerChunkCache#getChunkNow != null (no future await). NEVER call
-			// level.getChunk(...) here.
-			if(!level.hasChunk(chX, chZ))
-				return;
-			LocksLevelServices.get(level).registerChunkStorage(ch, storage, false);
-		});
+			int chX = ch.getPos().x, chZ = ch.getPos().z;
+			LocksThreadUtil.runOnServerThread(level.getServer(), () ->
+			{
+				// Non-blocking staleness guard for the deferred (worker -> next-tick) path: the chunk may have unloaded
+				// before this task runs. hasChunk == ServerChunkCache#getChunkNow != null (no future await). NEVER call
+				// level.getChunk(...) here.
+				if(!level.hasChunk(chX, chZ))
+					return;
+				LocksLevelServices.get(level).registerChunkStorage(ch, storage, false);
+			});
+		}
+		// Generated containers: a freshly generated chunk is queued for its one-time pass, and any decision that was
+		// waiting for this chunk is replayed. Chunks read back from disk are never scanned. This also runs for chunks
+		// without any lock yet, which are exactly the ones a new-chunk pass may lock.
+		if(level instanceof ServerLevel serverLevel)
+		{
+			boolean newChunk = e.isNewChunk();
+			if(serverLevel.getServer().isSameThread())
+				GeneratedLockCoordinator.onChunkLoad(serverLevel, ch, newChunk);
+			else
+			{
+				// Async chunk mods (C2ME) can fire this off the server thread. NeoForge creates the bookkeeping attachment
+				// lazily and an attachment map is not thread-safe, so the marking moves to the server thread. By then the
+				// chunk is fully loaded; one that was unloaded or replaced in that tick is skipped.
+				int chX = ch.getPos().x, chZ = ch.getPos().z;
+				LocksThreadUtil.runOnServerThread(serverLevel.getServer(), () ->
+				{
+					if(serverLevel.getChunkSource().getChunkNow(chX, chZ) == ch)
+						GeneratedLockCoordinator.onChunkLoad(serverLevel, ch, newChunk);
+				});
+			}
+		}
+	}
+
+	@SubscribeEvent
+	public static void onServerTick(ServerTickEvent.Post e)
+	{
+		GeneratedLockCoordinator.tick(e.getServer());
+		GeneratedLockDiagnostics.tick();
+	}
+
+	// Generated locks handed to a chunk that is still being generated live in its lock-storage attachment, which
+	// NeoForge saves with the proto chunk and copies to the full chunk on promotion, so a world never loses a lock it
+	// already rolled even if the server stops in between. (The 1.20.1 build needed a ChunkDataEvent hook for this.)
+
+	// Zombies (BreakDoorGoal) ask CommonHooks#canEntityDestroy before they start breaking a door, which posts this
+	// event. Narrow on purpose: doors only, only while a lock there is locked, and only with Protect Lockables on —
+	// the same policy that stops players breaking locked blocks. Unprotected doors behave exactly as vanilla.
+	@SubscribeEvent
+	public static void onMobDestroyBlock(LivingDestroyBlockEvent e)
+	{
+		if(!(e.getState().getBlock() instanceof DoorBlock))
+			return;
+		Level level = e.getEntity().level();
+		if(level.isClientSide || !LocksServerConfig.PROTECT_LOCKABLES.get())
+			return;
+		if(LocksUtil.locked(level, e.getPos()))
+			e.setCanceled(true);
 	}
 
 	@SubscribeEvent
@@ -215,6 +287,8 @@ public final class LocksGameEvents
 		if(!(e.getChunk() instanceof LevelChunk ch))
 			return;
 		Level level = ch.getLevel();
+		if(!level.isClientSide)
+			GeneratedLockCoordinator.onChunkUnload(level, ch.getPos());
 		// getExisting, not get: an unload must never be the thing that creates a handler for this level.
 		LockableHandler handler = LocksLevelServices.getExisting(level);
 		if(handler == null)
@@ -347,7 +421,7 @@ public final class LocksGameEvents
 				}
 				else
 				{
-					int autoPick = LocksServerConfig.ENABLE_AUTO_PICK.get() ? LocksEnchantments.getLevel(world, LocksEnchantments.AUTO_PICK, lkb.stack) : 0;
+					int autoPick = EnchantmentPolicy.level(LocksEnchantments.AUTO_PICK, lkb.stack);
 					if(autoPick > 0 && !world.isClientSide && world.getRandom().nextFloat() < autoPick * 0.10f)
 					{
 						// Auto-Pick triggered: instant unlock without minigame
@@ -536,7 +610,7 @@ public final class LocksGameEvents
 						// Optional theft punishment: shock the player for interacting with a locked block without a key (off by default)
 						ShockingHelper.tryShock(player, lkb.stack, Vec3.atCenterOf(pos), ShockingHelper.Trigger.UNAUTHORIZED_INTERACTION);
 						boolean keyBlank = stack.getItem() == LocksItems.KEY_BLANK.get();
-						if(!LocksServerConfig.ENABLE_SILENT.get() || LocksEnchantments.getLevel(world, LocksEnchantments.SILENT, lkb.stack) == 0)
+						if(EnchantmentPolicy.level(LocksEnchantments.SILENT, lkb.stack) == 0)
 						{
 							world.playSound(player, pos, LocksSoundEvents.LOCK_RATTLE.get(), SoundSource.BLOCKS, 1f, 1f);
 							if(world.isClientSide && !keyBlank && LocksClientConfig.DEAF_MODE.get())

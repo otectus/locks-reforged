@@ -57,6 +57,12 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import melonslise.locks.common.enchantment.EnchantmentPolicy;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
+import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
 
 @EventBusSubscriber(modid = Locks.ID, value = Dist.CLIENT)
 public final class LocksClientGameEvents
@@ -151,10 +157,41 @@ public final class LocksClientGameEvents
 	private static ItemStack cachedEnchantStack;
 	private static Set<String> cachedEnchantNames;
 
+	public static final String DISABLED_ENCHANTMENTS_KEY = Locks.ID + ".tooltip.disabled_enchantments";
+
+	/**
+	 * Explains, without touching the stack, which of its Locks Reforged enchantments this server has disabled: the
+	 * enchantment stays in the item's data and works again if re-enabled, it just does nothing here. Books included
+	 * (their stored enchantments). Reads the policy the server synced to this client, so it is presentation only —
+	 * never used for any server decision.
+	 */
+	@SubscribeEvent
+	public static void onItemTooltip(ItemTooltipEvent e)
+	{
+		ItemStack stack = e.getItemStack();
+		if(stack.isEmpty())
+			return;
+		ItemEnchantments enchantments = EnchantmentHelper.getEnchantmentsForCrafting(stack);
+		if(enchantments.isEmpty())
+			return;
+		MutableComponent names = null;
+		for(Holder<Enchantment> enchantment : enchantments.keySet())
+		{
+			if(!EnchantmentPolicy.isLocksEnchantment(enchantment) || EnchantmentPolicy.isEnabled(enchantment))
+				continue;
+			Component name = enchantment.value().description();
+			names = names == null ? Component.empty().append(name) : names.append(", ").append(name);
+		}
+		if(names != null)
+			e.getToolTip().add(Component.translatable(DISABLED_ENCHANTMENTS_KEY, names).withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC));
+	}
+
 	private static List<Component> filterEnchantmentLines(ItemStack stack, List<Component> lines)
 	{
 		if(!LocksServerConfig.HIDE_HUD_ENCHANTMENTS.get())
 			return lines;
+		// The disabled-enchantment note names enchantments too, so it is hidden along with them.
+		lines.removeIf(line -> line.getContents() instanceof TranslatableContents tc && DISABLED_ENCHANTMENTS_KEY.equals(tc.getKey()));
 		Set<String> enchantNames;
 		if(stack == cachedEnchantStack && cachedEnchantNames != null)
 		{

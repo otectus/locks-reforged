@@ -13,6 +13,8 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import melonslise.locks.common.enchantment.EnchantmentPolicy;
+import melonslise.locks.common.enchantment.LocksEnchantmentKind;
 
 /**
  * Central logic for the Shocking enchantment's damage and theft punishments. All Shocking damage flows
@@ -33,10 +35,10 @@ public final class ShockingHelper
 
 	private ShockingHelper() {}
 
-	/** Whether the given trigger is allowed to shock (also gated by the master Enable Shocking switch). */
+	/** Whether the given trigger is allowed to shock. Gated by Shocking's effective enablement (master AND its own switch). */
 	public static boolean isTriggerEnabled(Trigger trigger)
 	{
-		if(!LocksServerConfig.ENABLE_SHOCKING.get())
+		if(!EnchantmentPolicy.isEnabled(LocksEnchantmentKind.SHOCKING))
 			return false;
 		return switch(trigger)
 		{
@@ -49,14 +51,14 @@ public final class ShockingHelper
 
 	/**
 	 * The effective Shocking level for a lock stack: 0 when Shocking is disabled, otherwise the enchantment
-	 * level. When 'Shocking Requires Enchantment' is false, unenchanted locks shock as level 1.
+	 * level. When 'Shocking Requires Enchantment' is false, unenchanted locks shock as level 1 — but only while
+	 * Shocking itself is enabled: the master and Shocking switches dominate the all-locks-shock option.
 	 */
 	public static int getLevel(Level world, ItemStack lockStack)
 	{
-		if(!LocksServerConfig.ENABLE_SHOCKING.get())
+		if(!EnchantmentPolicy.isEnabled(LocksEnchantmentKind.SHOCKING))
 			return 0;
-		// Enchantment holders live in a world's registry access now, so the level takes the world it is read in.
-		int level = LocksEnchantments.getLevel(world, LocksEnchantments.SHOCKING, lockStack);
+		int level = EnchantmentPolicy.level(LocksEnchantments.SHOCKING, lockStack);
 		if(level <= 0 && !LocksServerConfig.SHOCKING_REQUIRES_ENCHANTMENT.get())
 			level = 1;
 		return level;
@@ -91,7 +93,7 @@ public final class ShockingHelper
 			return false;
 
 		// Grounded: a pick held in either hand insulates the thief, reducing shock damage by its highest level.
-		if(LocksServerConfig.ENABLE_GROUNDED.get())
+		if(EnchantmentPolicy.isEnabled(LocksEnchantmentKind.GROUNDED))
 		{
 			int grounded = groundedLevel(player);
 			if(grounded > 0)
@@ -124,10 +126,10 @@ public final class ShockingHelper
 		int grounded = 0;
 		ItemStack main = player.getMainHandItem();
 		if(LocksTagHelper.isLockPick(main))
-			grounded = Math.max(grounded, LocksEnchantments.getLevel(player.level(), LocksEnchantments.GROUNDED, main));
+			grounded = Math.max(grounded, EnchantmentPolicy.level(LocksEnchantments.GROUNDED, main));
 		ItemStack off = player.getOffhandItem();
 		if(LocksTagHelper.isLockPick(off))
-			grounded = Math.max(grounded, LocksEnchantments.getLevel(player.level(), LocksEnchantments.GROUNDED, off));
+			grounded = Math.max(grounded, EnchantmentPolicy.level(LocksEnchantments.GROUNDED, off));
 		return grounded;
 	}
 }

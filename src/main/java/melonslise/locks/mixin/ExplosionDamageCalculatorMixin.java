@@ -7,7 +7,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-import melonslise.locks.common.config.LocksServerConfig;
+import melonslise.locks.common.enchantment.EnchantmentPolicy;
 import melonslise.locks.common.init.LocksEnchantments;
 import melonslise.locks.common.item.LockItem;
 import melonslise.locks.common.util.LocksPredicates;
@@ -38,7 +38,7 @@ public class ExplosionDamageCalculatorMixin
 			return;
 		cir.setReturnValue(cir.getReturnValue().map(r -> Math.max(r, LocksUtil.intersecting(world, pos).filter(LocksPredicates.LOCKED).findFirst().map(lkb -> {
 			int base = LockItem.getResistance(lkb.stack);
-			int reinforced = LocksServerConfig.ENABLE_REINFORCED.get() ? LocksEnchantments.getLevel(world, LocksEnchantments.REINFORCED, lkb.stack) : 0;
+			int reinforced = EnchantmentPolicy.level(LocksEnchantments.REINFORCED, lkb.stack);
 			return reinforced > 0 ? (int)(base * (1f + reinforced * 0.5f)) : base;
 		}).orElse(0))));
 	}

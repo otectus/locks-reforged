@@ -17,14 +17,16 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.common.ModConfigSpec;
 import net.neoforged.neoforge.event.village.VillagerTradesEvent;
 import net.neoforged.neoforge.event.village.WandererTradesEvent;
+import melonslise.locks.common.enchantment.LockOfferListing;
 
 /*
  * Villager and wandering trader offers. ItemsForEmeralds and EnchantedItemForEmeralds are public in 1.21.1, so the
  * two access transformer lines the 1.20.1 build carried for them are gone. The trade quantities are 1.7.4's (doc
  * §73): picks stack, so the multi-pick offers stay at their restored counts.
  *
- * EnchantedItemForEmeralds now enchants through EnchantmentHelper.enchantItem with the ON_TRADED_EQUIPMENT tag.
- * The availability mixins filter disabled enchantments before selection, as Forge did.
+ * The wandering trader's lock offers are LockOfferListing, which enchants through EnchantmentHelper.enchantItem with
+ * the ON_TRADED_EQUIPMENT tag exactly as EnchantedItemForEmeralds did, under the wandering_trader_locks acquisition
+ * source. EnchantmentHelperMixin removes disabled enchantments before selection, as Forge did.
  */
 @EventBusSubscriber(modid = Locks.ID)
 public final class LocksTradeEvents
@@ -108,9 +110,11 @@ public final class LocksTradeEvents
 		}
 		if(locks)
 		{
-			generic.add(new VillagerTrades.EnchantedItemForEmeralds(LocksItems.STEEL_LOCK.get(), 16, 4, 1));
-			rare.add(new VillagerTrades.EnchantedItemForEmeralds(LocksItems.DIAMOND_LOCK.get(), 28, 4, 1));
-			rare.add(new VillagerTrades.EnchantedItemForEmeralds(LocksItems.NETHERITE_LOCK.get(), 40, 4, 1));
+			// Same costs, uses and XP as the previous EnchantedItemForEmeralds offers; enchantment now follows the
+			// wandering_trader_locks acquisition settings, and an unenchanted lock is sold at its base price.
+			generic.add(new LockOfferListing(LocksItems.STEEL_LOCK.get(), 16, 4, 1));
+			rare.add(new LockOfferListing(LocksItems.DIAMOND_LOCK.get(), 28, 4, 1));
+			rare.add(new LockOfferListing(LocksItems.NETHERITE_LOCK.get(), 40, 4, 1));
 		}
 		if(mechs)
 			rare.add(new VillagerTrades.ItemsForEmeralds(LocksItems.STEEL_LOCK_MECHANISM.get(), 6, 1, 4, 1));

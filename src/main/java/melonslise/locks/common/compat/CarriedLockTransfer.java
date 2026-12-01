@@ -162,9 +162,9 @@ public final class CarriedLockTransfer
 		return retained;
 	}
 
-	/** A copy of {@code original} at {@code newBox}, preserving its lock, transform, item and id (a move, not a re-lock). */
+	/** A copy of {@code original} at {@code newBox}, preserving its lock, transform, item, id and origin (a move, not a re-lock). */
 	public static Lockable movedCopy(Lockable original, Cuboid6i newBox)
 	{
-		return new Lockable(newBox, original.lock, original.tr, original.stack.copy(), original.id);
+		return new Lockable(newBox, original.lock, original.tr, original.stack.copy(), original.id, original.origin);
 	}
 }

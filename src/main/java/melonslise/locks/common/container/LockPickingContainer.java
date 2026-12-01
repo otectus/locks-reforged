@@ -7,6 +7,7 @@ import javax.annotation.Nullable;
 import melonslise.locks.Locks;
 import melonslise.locks.common.config.LocksServerConfig;
 import melonslise.locks.common.container.LockPickingPolicy.PinOutcome;
+import melonslise.locks.common.enchantment.EnchantmentPolicy;
 import melonslise.locks.common.init.LockTypeRegistry;
 import melonslise.locks.common.init.LocksEnchantments;
 import melonslise.locks.common.init.LocksMenuTypes;
@@ -75,6 +76,9 @@ public class LockPickingContainer extends AbstractContainerMenu
 	public final int targetId;
 	protected int lastSequence;
 	protected TryPinResultPayload lastResult;
+	// The record's session generation and the enchantment policy epoch at open. An explicit reset of the record or a
+	// reload that changes enchantment effects ends the session, even when the record is still the same locked object.
+	public final int openedRevision, openedPolicyEpoch;
 
 	public final int shocking, sturdy, complexity;
 
@@ -89,13 +93,15 @@ public class LockPickingContainer extends AbstractContainerMenu
 		this.lockable = lkb;
 		this.dimension = player.level().dimension();
 		this.targetId = lkb.id;
+		this.openedRevision = lkb.revision.current();
+		this.openedPolicyEpoch = EnchantmentPolicy.epoch();
 
 		Lockable.State state = lkb.getLockState(player.level());
 		this.pos = state == null ? lkb.bb.center() : state.pos;
 
-		this.shocking = LocksServerConfig.ENABLE_SHOCKING.get() ? LocksEnchantments.getLevel(player.level(), LocksEnchantments.SHOCKING, this.lockable.stack) : 0;
-		this.sturdy = LocksServerConfig.ENABLE_STURDY.get() ? LocksEnchantments.getLevel(player.level(), LocksEnchantments.STURDY, this.lockable.stack) : 0;
-		this.complexity = LocksServerConfig.ENABLE_COMPLEXITY.get() ? LocksEnchantments.getLevel(player.level(), LocksEnchantments.COMPLEXITY, this.lockable.stack) : 0;
+		this.shocking = EnchantmentPolicy.level(LocksEnchantments.SHOCKING, this.lockable.stack);
+		this.sturdy = EnchantmentPolicy.level(LocksEnchantments.STURDY, this.lockable.stack);
+		this.complexity = EnchantmentPolicy.level(LocksEnchantments.COMPLEXITY, this.lockable.stack);
 
 		// Syncs the player inventory
 
@@ -149,7 +155,18 @@ public class LockPickingContainer extends AbstractContainerMenu
 		Lockable current = handler.getLoaded().get(this.targetId);
 		if(current == handler.getLoaded().defaultReturnValue() || current != this.lockable)
 			return null;
+		if(!LockPickingPolicy.isSameSession(this.openedRevision, current.revision.current(), this.openedPolicyEpoch, EnchantmentPolicy.epoch()))
+			return null;
 		return current;
+	}
+
+	/**
+	 * Ends this session from the server because its record was reset or its rules changed: the client is told the
+	 * attempt is over (so a late result can never animate) and the menu is closed through the normal close path.
+	 */
+	public void invalidate()
+	{
+		this.terminate();
 	}
 
 	protected boolean isTargetCanonical(Level level)
@@ -251,8 +268,7 @@ public class LockPickingContainer extends AbstractContainerMenu
 				// No Quiet Hand special case for itemless: the hand is empty, so the enchantment level is 0
 				// and this already yields full volume.
 				ItemStack pickStack = this.player.getItemInHand(this.hand);
-				float failVolume = LocksServerConfig.ENABLE_QUIET_HAND.get()
-					&& LocksEnchantments.getLevel(this.player.level(), LocksEnchantments.QUIET_HAND, pickStack) > 0
+				float failVolume = EnchantmentPolicy.level(LocksEnchantments.QUIET_HAND, pickStack) > 0
 					? (float) (double) LocksServerConfig.QUIET_HAND_VOLUME.get() : 1f;
 				this.player.level().playSound(null, this.pos.x, this.pos.y, this.pos.z, LocksSoundEvents.PIN_FAIL.get(), SoundSource.BLOCKS, failVolume, 1f);
 			}
@@ -294,12 +310,10 @@ public class LockPickingContainer extends AbstractContainerMenu
 			return false;
 		// Last Catch is the only die roll left anywhere in this path, and it can only ever SAVE durability.
 		// It never breaks anything, so a pick still dies exactly when its pool hits zero and not before.
-		int lastCatch = LocksServerConfig.ENABLE_LAST_CATCH.get()
-			? LocksEnchantments.getLevel(player.level(), LocksEnchantments.LAST_CATCH, pickStack) : 0;
+		int lastCatch = EnchantmentPolicy.level(LocksEnchantments.LAST_CATCH, pickStack);
 		if (lastCatch > 0 && player.level().getRandom().nextFloat() < (float) (double) LocksServerConfig.LAST_CATCH_SAVE_CHANCE.get())
 			return false;
-		int finesse = LocksServerConfig.ENABLE_FINESSE.get()
-			? LocksEnchantments.getLevel(player.level(), LocksEnchantments.FINESSE, pickStack) : 0;
+		int finesse = EnchantmentPolicy.level(LocksEnchantments.FINESSE, pickStack);
 		int wear = LockPickWearPolicy.wearFor(
 			LockTypeRegistry.getLockStats(this.lockable.stack.getItem()).pickWear(),
 			this.isNearMiss(pin),

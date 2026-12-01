@@ -11,6 +11,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
+import melonslise.locks.common.enchantment.EnchantmentPolicy;
 
 /*
  * Mod-bus lifecycle. FMLCommonSetupEvent and ModConfigEvent are both IModBusEvents, so @EventBusSubscriber routes
@@ -45,8 +46,18 @@ public final class LocksModEvents
 		onConfigChanged(e);
 	}
 
+	// The world closed or the client left the server: never let its enchantment policy leak into the next world
+	// opened in this session.
+	@SubscribeEvent
+	public static void onConfigUnload(ModConfigEvent.Unloading e)
+	{
+		if(e.getConfig().getSpec() == LocksServerConfig.SPEC)
+			EnchantmentPolicy.reset();
+	}
+
 	// ModConfigEvent no longer has a single postable base type to subscribe to, so Loading and Reloading are
-	// separate handlers over the same body. getSpec() identifies which of our three specs was (re)loaded.
+	// separate handlers over the same body. getSpec() identifies which of our three specs was (re)loaded. Reloading
+	// covers file edits and the copy a client receives from the server it joins; /reload does not re-read TOML files.
 	private static void onConfigChanged(ModConfigEvent e)
 	{
 		if(e.getConfig().getSpec() == LocksConfig.SPEC)
@@ -56,6 +67,9 @@ public final class LocksModEvents
 				LockTypeRegistry.resetStats();
 		}
 		if(e.getConfig().getSpec() == LocksServerConfig.SPEC)
+		{
 			LocksServerConfig.init();
+			EnchantmentPolicy.rebuildFromConfig();
+		}
 	}
 }

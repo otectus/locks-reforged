@@ -1,5 +1,54 @@
 # Locks Reforged Changelog
 
+## 1.8.0 — NeoForge 1.21.1
+
+Brings the NeoForge port to parity with Locks Reforged 1.8.0 for Forge 1.20.1, including the generated-container work folded into that release. Command syntax, config keys and defaults, data ids and behaviour match the Forge release; the notes marked *NeoForge* are 1.21.1 adaptations. Full guide: [docs/ADMINISTRATION.md](docs/ADMINISTRATION.md).
+
+### Coordinate commands for arenas, datapacks and the console
+
+- **New `/locks` command tree** (permission level 2): `relock <pos> [keep|reroll]`, `unlock <pos>`, `query <pos> <exists|locked|unlocked|count>`, `info <pos>`, `area relock|unlock|preview <from> <to>` and `ensure <pos> <lock_item>`, plus the read-only `generation inspect|stats|explain-loot`. Every command returns an integer for `execute store result`; errors fail the command and change nothing.
+- **Loaded chunks only, checked before anything changes**, with the new `[Commands]` budgets `Max Region Volume`, `Max Region Chunks` and `Max Affected Records`. Area commands only touch locks lying wholly inside the region.
+- **`relock` keeps everything but the state**: record, key credential, tier, pin count, owner and enchantments. `reroll` also replaces the server-side combination, drawn from server entropy. **`ensure`** relocks an existing lock or creates one plain lock, with a new key credential, on a single chest, a verified double chest, a barrel or a door leaf.
+- **Resets take effect on players mid-use.** An explicit relock or unlock ends every picking session on that record through a per-record session revision checked before every pin. Newly locking a chest, double chest or barrel closes its viewers' screens, and a chest-style view stops accepting clicks the moment its inventory is locked against the viewer.
+- **Example datapack** in `examples/arena_reset_datapack/` (*NeoForge*: Minecraft 1.21.1, pack format 48, functions in `data/locks_demo/function/`).
+
+### Enchantment controls
+
+- **`Enable Locks Enchantments`** master switch. Every effect, availability filter and random pool reads one policy (`EnchantmentPolicy`), so a disabled enchantment does nothing anywhere, is never randomly acquired, and cannot be added or raised at an anvil, including in creative mode, book-on-book merges and other mods' anvil recipes. Items keep their enchantments, and a grey "Disabled on this server" tooltip line names disabled ones (hidden from the floating HUD with `Hide HUD Enchantments`).
+- **Acquisition frequency, separate from strength**, under `[Enchantments.Acquisition]`: per source (`enchanting_table`, `random_loot`, `villager_books`, `wandering_trader_locks`, `generated_locks`) an `Enabled` switch and an `Appearance Multiplier`, plus `Acquisition Weight Multipliers` per enchantment. The defaults reproduce the previous odds.
+- **Wandering-trader lock offers** have a `Lock Enchant Chance` (default 1.0); an offer whose lock ends up unenchanted is sold at its base price.
+- The policy is rebuilt on server-config load and reload, including the copy NeoForge syncs to clients, ends open picking sessions when an enchantment is switched on or off, and resets when the server config unloads.
+- *NeoForge*: enchantments are identified by resource key. The uniform pools (`enchant_randomly` and librarian books from `#minecraft:tradeable`) have no availability check in 1.21, so a pool containing a disabled Locks enchantment always takes the policy's replay of vanilla's pick; otherwise vanilla's own code and random sequence run. Generated locks draw from `#locks:generated`, trader lock offers from `#minecraft:on_traded_equipment`, as before.
+- *NeoForge*: effect levels are read through the item's gameplay enchantment hook, so other mods' level modifiers (`GetEnchantmentLevelEvent`) now also apply to Attunement and Complexity, as they already did to the other enchantments.
+
+### Generated barrels, doors and modded structure containers
+
+- **Barrels** in newly generated structures receive locks by default; **doors** are opt-in (`Generate Door Locks = false`; 10% per leaf, structure pieces only, when enabled). New exclusions: a dimension denylist, a container loot-table denylist and allowlist, container block allow/denylists and the `#locks:generation_blacklist` block tag; `#locks:barrel_targets` adds modded barrels.
+- **Loot valuation for modded structures**: entry types are matched on their full id, Placebo stack entries are priced, unpriced loot follows `Unknown Loot Table Policy` instead of counting as worthless, and `Loot Table Value Overrides` and `Loot Entry Type Values` set values directly. Loot tables are read once per data load into an immutable snapshot.
+- *NeoForge*: the 1.21 loot formats are read: tables in `data/<namespace>/loot_table/`, nested tables named in `value`, `{id, count, components}` item stacks with `minecraft:enchantments` and `minecraft:stored_enchantments`, number-provider random chances, and `random_chance_with_enchanted_bonus` at its `unenchanted_chance`. Pre-1.21 spellings are still read. A nested table written inline is reported as the unpriced entry type `minecraft:loot_table/inline`.
+- **A one-time pass over every newly generated chunk** catches loot containers the world-generation feature cannot see. Chance and tier are deterministic per container, and a double chest across a chunk border is decided once and committed when both halves are loaded.
+- **New `[Generated Containers]` section** in `locks-common.toml`, with `Include Lootr Containers` off by default. Generated locks also honour `Lockable Blocks`, `Lockable Tags` and `Max Lockable Volume`.
+- **Integration API** `LocksGeneratedContainers.registerPlacedRegion` and `registerAdapter` for other mods.
+- The `locks:lock_chests` feature and `locks:chest` placement ids are unchanged; doors use the new `locks:lock_doors` feature, added to every biome by the `locks:add_lock_doors` biome modifier.
+- *NeoForge*: decisions waiting for a neighbouring chunk, and a new-chunk pass that has not run yet, are saved in a new chunk data attachment, `locks:pending_generated_locks`, which writes nothing for ordinary chunks. Locks generated into a chunk that is still generating live in the existing `locks:lockable_storage` attachment, which NeoForge already saves with unfinished chunks, so no extra save hook is needed.
+- *NeoForge*: upgrading a world from Forge 1.8.0 also imports the locks Forge queued on unfinished chunks (`locks:PendingLockables`) and its `locks:pending_generated_locks` capability.
+
+### Records, doors and compatibility
+
+- Lock records carry an optional **origin** (`player`, `worldgen`, `command`, `structure_template`, or none for older saves, shown as `legacy_unknown`). It is kept through saving and Carry On moves and is never sent to clients.
+- **Respawning Structures**: provenance-aware respawns through the same generation service as world generation; player, command and boundary-crossing locks are left alone. *NeoForge*: checked against the mod's `neo1.21` source.
+- **Lootr**: double-chest handling depends on the actual block (Lootr containers are single targets), not on whether Lootr is installed.
+- **Doors and redstone**: locking closes and unpowers a door; unlocking lets doors, trapdoors and fence gates react to their current redstone.
+- **Zombies can no longer break locked doors** while `Protect Lockables` is on.
+- **Cached item handlers**: *NeoForge* already invalidated a block's capabilities on every lock change; every locking path now also does so explicitly.
+- A lock's stack open/closed flag is updated before observers persist and sync the state change.
+- The NeoForge payload protocol is unchanged (`5`). The new save data is optional.
+
+### Build and validation
+
+- `test` passes with **300 tests** in 40 classes: 149 from the 1.7.5 port, 145 ported from Forge 1.8.0 (including the trimmed Apotheosis 1.20 loot fixtures), and 6 for the 1.21 loot and item formats. The release build with `-PrequireCarryOn=true` produces `locks_reforged-neoforge-1.21.1-1.8.0.jar` with the Carry On adapter.
+- A development dedicated server exercised the commands, generated barrel and door locks, hopper access, iron-door redstone, the zombie door guard, the enchantment sources and trader offers under live config reloads, the example datapack and a restart. What still needs a player client, other mods or a production server is listed in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+
 ## 1.7.5 — NeoForge 1.21.1 parity audit
 
 Version aligned with Forge 1.20.1 commit `51b7a7d` (the initial port's `1.8.0` label was premature).

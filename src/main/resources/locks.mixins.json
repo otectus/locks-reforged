@@ -14,7 +14,13 @@
     "StructureTemplateMixin",
     "EnchantmentHelperMixin",
     "EnchantedBookTradeMixin",
-    "VillagerTradingManagerAccessor"
+    "VillagerTradingManagerAccessor",
+    "EnchantmentMenuMixin",
+    "EnchantWithLevelsFunctionMixin",
+    "EnchantRandomlyFunctionMixin",
+    "AnvilMenuMixin",
+    "ChestMenuMixin",
+    "CompoundContainerAccessor"
   ],
   "client": [],
   "injectors": {

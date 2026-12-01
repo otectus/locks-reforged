@@ -189,6 +189,22 @@ public class Lock extends Observable
 		this.notifyObservers();
 	}
 
+	/**
+	 * Replaces the combination in place, keeping the credential ({@link #id}), the pin count and the locked state, so
+	 * every key, key ring and Lockable referencing this lock keeps working. Draws from {@code rng}, which callers must
+	 * seed from server entropy — never from the id, a position or the world seed. Notifies no observer: clients do not
+	 * know the combination and the pin count is unchanged, so the caller persists the change itself.
+	 *
+	 * @throws IllegalStateException on a client view, which has no combination to replace
+	 */
+	public void reroll(Random rng)
+	{
+		if(this.combo == null)
+			throw new IllegalStateException("Lock " + this.id + " is a client view and cannot be rerolled");
+		byte[] next = LockSecretPolicy.rerollDistinct(rng, this.combo);
+		System.arraycopy(next, 0, this.combo, 0, next.length);
+	}
+
 	public int getPin(int index)
 	{
 		// A client view has no combination. Failing loudly here is deliberate: a silent plausible answer is

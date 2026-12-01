@@ -18,6 +18,8 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.ChunkDataEvent;
 import net.neoforged.neoforge.server.ServerLifecycleHooks;
+import javax.annotation.Nullable;
+import melonslise.locks.common.storage.PendingGeneratedLocks;
 
 /*
  * Reads legacy Forge 1.20.1 chunk lockables and republishes them as the locks:lockable_storage attachment.
@@ -30,6 +32,10 @@ import net.neoforged.neoforge.server.ServerLifecycleHooks;
  * Runs on the chunk IO worker (ChunkDataEvent.Load), where the chunk is not yet visible to anything, so setting the
  * attachment is safe; NeoForge copies chunk attachments from the ProtoChunk to the LevelChunk on promotion. This
  * handler deliberately never touches LockableHandler -- handler registration stays in ChunkEvent.Load.
+ *
+ * Forge 1.8.0 added two more pieces of chunk data, imported the same way: generated locks still queued on a chunk that
+ * had not finished generating ("locks:PendingLockables" on the chunk tag itself), and the generated-container
+ * bookkeeping capability ("locks:pending_generated_locks" in ForgeCaps), whose NBT is the attachment's own format.
  */
 @EventBusSubscriber(modid = Locks.ID)
 public final class LegacyChunkMigration
@@ -37,6 +43,9 @@ public final class LegacyChunkMigration
 	// The Forge 1.20.1 chunk-tag key for serialized capabilities, and the id LocksCapabilities#attachToChunk used.
 	public static final String KEY_FORGE_CAPS = "ForgeCaps";
 	public static final String KEY_LEGACY_STORAGE = Locks.ID + ":lockable_storage";
+	// Forge 1.8.0: lockables queued on an unfinished proto chunk, and the generated-container bookkeeping capability.
+	public static final String KEY_LEGACY_PENDING_LOCKABLES = Locks.ID + ":PendingLockables";
+	public static final String KEY_LEGACY_PENDING_GENERATED = Locks.ID + ":pending_generated_locks";
 	private static final String KEY_DATA_VERSION = "DataVersion";
 
 	private LegacyChunkMigration() {}
@@ -45,17 +54,18 @@ public final class LegacyChunkMigration
 	public static void onChunkDataLoad(ChunkDataEvent.Load event)
 	{
 		ChunkAccess chunk = event.getChunk();
+		CompoundTag tag = event.getData();
+		CompoundTag caps = tag.contains(KEY_FORGE_CAPS, Tag.TAG_COMPOUND) ? tag.getCompound(KEY_FORGE_CAPS) : null;
+		migrateGenerationState(chunk, caps);
 		// Idempotent: a chunk already saved by the NeoForge port carries the attachment and must never be re-read from ForgeCaps.
 		if(chunk.hasData(LocksAttachments.LOCKABLE_STORAGE.get()))
 			return;
 
-		CompoundTag tag = event.getData();
-		if(!tag.contains(KEY_FORGE_CAPS, Tag.TAG_COMPOUND))
-			return;
-		CompoundTag caps = tag.getCompound(KEY_FORGE_CAPS);
-		if(!caps.contains(KEY_LEGACY_STORAGE, Tag.TAG_LIST))
-			return;
-		ListTag legacy = caps.getList(KEY_LEGACY_STORAGE, Tag.TAG_COMPOUND);
+		ListTag legacy = new ListTag();
+		if(caps != null && caps.contains(KEY_LEGACY_STORAGE, Tag.TAG_LIST))
+			legacy.addAll(caps.getList(KEY_LEGACY_STORAGE, Tag.TAG_COMPOUND));
+		if(tag.contains(KEY_LEGACY_PENDING_LOCKABLES, Tag.TAG_LIST))
+			legacy.addAll(tag.getList(KEY_LEGACY_PENDING_LOCKABLES, Tag.TAG_COMPOUND));
 		if(legacy.isEmpty())
 			return;
 
@@ -94,6 +104,20 @@ public final class LegacyChunkMigration
 		chunk.setData(LocksAttachments.LOCKABLE_STORAGE.get(), data);
 		chunk.setUnsaved(true);
 		Locks.LOGGER.info("Migrated {} legacy lockable(s) in chunk {} from the Forge capability format", migrated, chunk.getPos());
+	}
+
+	// A new-chunk pass that had not run yet, and decisions waiting for a neighbouring chunk, saved by Forge 1.8.0. Never
+	// replaces bookkeeping the chunk already carries as an attachment.
+	private static void migrateGenerationState(ChunkAccess chunk, @Nullable CompoundTag caps)
+	{
+		if(caps == null || !caps.contains(KEY_LEGACY_PENDING_GENERATED, Tag.TAG_COMPOUND) || chunk.hasData(LocksAttachments.PENDING_GENERATED_LOCKS.get()))
+			return;
+		PendingGeneratedLocks pending = new PendingGeneratedLocks();
+		pending.load(caps.getCompound(KEY_LEGACY_PENDING_GENERATED));
+		if(pending.isBlank())
+			return;
+		chunk.setData(LocksAttachments.PENDING_GENERATED_LOCKS.get(), pending);
+		chunk.setUnsaved(true);
 	}
 
 	// Runs the embedded 1.20.1 ItemStack through vanilla's item_stack data fixer (see LegacyStacks) and returns a

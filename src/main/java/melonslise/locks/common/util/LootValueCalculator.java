@@ -1,361 +1,229 @@
 package melonslise.locks.common.util;
 
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 
-import com.google.gson.Gson;
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
+import javax.annotation.Nullable;
+
 import melonslise.locks.Locks;
 import melonslise.locks.common.config.LocksConfig;
+import melonslise.locks.common.worldgen.locks.Completeness;
+import melonslise.locks.common.worldgen.locks.ContainerContents;
+import melonslise.locks.common.worldgen.locks.LootEstimate;
+import melonslise.locks.common.worldgen.locks.LootTableModel;
+import melonslise.locks.common.worldgen.locks.LootValueEstimator;
+import melonslise.locks.common.worldgen.locks.LootValueSettings;
 import net.minecraft.core.Holder;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.tags.TagKey;
-import net.minecraft.util.GsonHelper;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.Rarity;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceKey;
-import net.minecraft.world.level.storage.loot.LootTable;
 
+/**
+ * Runtime loot valuation for generated locks: the live side of {@link LootValueEstimator}.
+ *
+ * <p>Holds one immutable snapshot of the server's loot tables, as {@link LootTableModel}s read by the reload listener,
+ * plus the set of table ids the server actually loaded. Estimates are cached per table for one snapshot and one set of
+ * valuation settings, so a normal decision is a map lookup. A reload, a tag update or a config change publishes a new
+ * snapshot or settings object, and the next lookup simply starts a new cache: no lock is held while estimating, and
+ * world-generation threads (including C2ME's) never read the resource manager.
+ */
 public final class LootValueCalculator
 {
-	private static final Gson GSON = new Gson();
-	// Thread-safe: getLootValue() can be called from worldgen worker threads (more so under C2ME),
-	// which may insert freshly-computed values concurrently. No null values are ever stored.
-	private static final Map<ResourceLocation, Double> cache = new ConcurrentHashMap<>();
+	// Estimates for ids that are not loaded tables are cached too, but never more than this many per cache.
+	private static final int MAX_CACHED = 65_536;
+
+	private static volatile Snapshot snapshot = Snapshot.EMPTY;
 
 	private LootValueCalculator() {}
 
-	public static void precomputeAll(MinecraftServer server)
+	private static final class Snapshot
 	{
-		cache.clear();
-		int computed = 0;
-		for (ResourceLocation id : server.reloadableRegistries().getKeys(Registries.LOOT_TABLE))
+		static final Snapshot EMPTY = new Snapshot(Map.of(), null);
+
+		final Map<String, LootTableModel> models;
+		// The ids the server's loot manager loaded, once known; null right after a reload until the server reports them.
+		@Nullable
+		final Set<String> loaded;
+		volatile Cache cache;
+
+		Snapshot(Map<String, LootTableModel> models, @Nullable Set<String> loaded)
 		{
-			if (!id.getPath().startsWith("chests/"))
-				continue;
-			Double lootValue = computeLootValue(server, id, new HashSet<>());
-			if (lootValue == null)
-				continue;
-			cache.put(id, lootValue);
-			computed++;
-		}
-		Locks.LOGGER.info("Pre-computed loot value estimates for {} chest loot tables", computed);
-	}
-
-	public static double getCachedLootValue(ResourceLocation lootTableId)
-	{
-		return cache.getOrDefault(lootTableId, 0.0);
-	}
-
-	public static double getLootValue(MinecraftServer server, ResourceKey<LootTable> lootTable)
-	{
-		return getLootValue(server, lootTable.location());
-	}
-
-	public static double getLootValue(MinecraftServer server, ResourceLocation lootTableId)
-	{
-		Double cached = cache.get(lootTableId);
-		if (cached != null)
-			return cached;
-		Double computed = computeLootValue(server, lootTableId, new HashSet<>());
-		if (computed != null)
-		{
-			cache.put(lootTableId, computed);
-			return computed;
-		}
-		return Double.NaN;
-	}
-
-	public static void clearCache()
-	{
-		cache.clear();
-	}
-
-	private static Double computeLootValue(MinecraftServer server, ResourceLocation lootTableId, Set<ResourceLocation> visiting)
-	{
-		Double cached = cache.get(lootTableId);
-		if (cached != null)
-			return cached;
-		if (!visiting.add(lootTableId))
-		{
-			Locks.LOGGER.debug("Detected recursive loot table reference while estimating {}", lootTableId);
-			return null;
+			this.models = models;
+			this.loaded = loaded;
 		}
 
-		ResourceLocation resourceId = ResourceLocation.fromNamespaceAndPath(lootTableId.getNamespace(), "loot_table/" + lootTableId.getPath() + ".json");
-		try
+		@Nullable
+		LootTableModel table(String id)
 		{
-			Resource resource = server.getResourceManager().getResource(resourceId).orElse(null);
-			if (resource == null)
+			LootTableModel model = this.models.get(id);
+			if(this.loaded == null)
+				return model;
+			if(!this.loaded.contains(id))
 				return null;
-			try (var reader = resource.openAsReader())
-			{
-				JsonObject json = GsonHelper.fromJson(GSON, reader, JsonObject.class);
-				if (json == null)
-					return null;
-				double estimated = estimateTableValue(server, json, visiting);
-				cache.put(lootTableId, estimated);
-				return estimated;
-			}
-		}
-		catch (Exception e)
-		{
-			Locks.LOGGER.debug("Could not estimate loot value for {}: {}", lootTableId, e.getMessage());
-			return null;
-		}
-		finally
-		{
-			visiting.remove(lootTableId);
+			// Loaded by the game but not readable here (not from a JSON file): it exists, so it is unknown, not missing.
+			return model != null ? model : LootTableModel.INVALID;
 		}
 	}
 
-	private static double estimateTableValue(MinecraftServer server, JsonObject tableJson, Set<ResourceLocation> visiting)
-	{
-		JsonArray pools = tableJson.getAsJsonArray("pools");
-		if (pools == null || pools.isEmpty())
-			return 0;
+	private record Cache(LootValueSettings settings, ConcurrentHashMap<String, LootEstimate> estimates) {}
 
-		double total = 0;
-		for (JsonElement poolElement : pools)
-			if (poolElement.isJsonObject())
-				total += estimatePoolValue(server, poolElement.getAsJsonObject(), visiting);
-		return total;
+	/** Publishes the models read by a data load. Called on the main thread in the reload's apply phase. */
+	public static void publishModels(Map<String, LootTableModel> models)
+	{
+		snapshot = new Snapshot(Map.copyOf(models), null);
 	}
 
-	private static double estimatePoolValue(MinecraftServer server, JsonObject poolJson, Set<ResourceLocation> visiting)
+	/**
+	 * Called once the server's loot tables and tags are in place (world load, and after every {@code /reload}): records
+	 * which tables the server actually loaded, drops cached estimates (tag contents may have changed) and logs one
+	 * summary of how the chest tables were read.
+	 */
+	public static void onServerDataReady(@Nullable MinecraftServer server)
 	{
-		JsonArray entries = poolJson.getAsJsonArray("entries");
-		if (entries == null || entries.isEmpty())
-			return 0;
+		if(server == null)
+			return;
+		Set<String> loaded = new HashSet<>();
+		for(ResourceLocation id : server.reloadableRegistries().getKeys(Registries.LOOT_TABLE))
+			loaded.add(id.toString());
+		Snapshot next = new Snapshot(snapshot.models, Set.copyOf(loaded));
+		snapshot = next;
+		logSummary(next);
+	}
 
-		double rolls = getNumberProviderAverage(poolJson.get("rolls"), 1.0);
-		rolls += getNumberProviderAverage(poolJson.get("bonus_rolls"), 0.0);
-		if (rolls <= 0)
-			return 0;
+	public static void clear()
+	{
+		snapshot = Snapshot.EMPTY;
+	}
 
-		double totalWeight = 0;
-		double weightedValue = 0;
-		for (JsonElement entryElement : entries)
+	/** The estimate for a loot table under the current settings. Safe on any thread. */
+	public static LootEstimate estimate(ResourceLocation lootTable)
+	{
+		return estimate(lootTable.toString());
+	}
+
+	public static LootEstimate estimate(String lootTable)
+	{
+		Snapshot snap = snapshot;
+		LootValueSettings settings = LocksConfig.generation().lootValues();
+		Cache cache = snap.cache;
+		if(cache == null || cache.settings() != settings)
 		{
-			if (!entryElement.isJsonObject())
+			// Benign race: two threads may each start a cache; both hold correct estimates.
+			cache = new Cache(settings, new ConcurrentHashMap<>());
+			snap.cache = cache;
+		}
+		LootEstimate cached = cache.estimates().get(lootTable);
+		if(cached != null)
+			return cached;
+		LootEstimate computed = LootValueEstimator.estimate(lootTable, snap::table, new RegistryPricing(settings), settings.overrides());
+		if(cache.estimates().size() >= MAX_CACHED)
+			return computed;
+		LootEstimate raced = cache.estimates().putIfAbsent(lootTable, computed);
+		return raced != null ? raced : computed;
+	}
+
+	/** Values a prefilled container's stored items under the current settings. */
+	public static LootEstimate valueContents(List<ContainerContents.ItemFact> items)
+	{
+		return LootValueEstimator.valueContents(items, new RegistryPricing(LocksConfig.generation().lootValues()));
+	}
+
+	/** Whether the server reported this loot table as loaded. True while that is not known yet. */
+	public static boolean isLoaded(String lootTable)
+	{
+		Set<String> loaded = snapshot.loaded;
+		return loaded == null ? snapshot.models.containsKey(lootTable) : loaded.contains(lootTable);
+	}
+
+	private static void logSummary(Snapshot snap)
+	{
+		Map<String, Integer> unpriced = new TreeMap<>();
+		int chests = 0, complete = 0, partial = 0, unknown = 0;
+		for(String id : snap.models.keySet())
+		{
+			if(!id.substring(id.indexOf(':') + 1).startsWith("chests/") || (snap.loaded != null && !snap.loaded.contains(id)))
 				continue;
-			JsonObject entryJson = entryElement.getAsJsonObject();
-			double weight = Math.max(0, GsonHelper.getAsInt(entryJson, "weight", 1));
-			double value = estimateEntryValue(server, entryJson, visiting);
-			totalWeight += weight;
-			weightedValue += weight * value;
+			++chests;
+			LootEstimate estimate = estimate(id);
+			if(estimate.completeness() == Completeness.COMPLETE)
+				++complete;
+			else if(estimate.completeness() == Completeness.PARTIAL)
+				++partial;
+			else
+				++unknown;
+			for(String type : estimate.unsupportedEntryTypes())
+				unpriced.merge(type, 1, Integer::sum);
 		}
-
-		if (totalWeight <= 0)
-			return 0;
-		return rolls * (weightedValue / totalWeight);
-	}
-
-	private static double estimateEntryValue(MinecraftServer server, JsonObject entryJson, Set<ResourceLocation> visiting)
-	{
-		String type = normalizeType(GsonHelper.getAsString(entryJson, "type", "minecraft:item"));
-		return switch (type)
+		if(unpriced.isEmpty())
+			Locks.LOGGER.info("Loot valuation read {} chest loot tables ({} loot tables in total); all of them could be priced", chests, snap.models.size());
+		else
 		{
-			case "item" -> estimateItemEntryValue(entryJson);
-			case "loot_table" -> estimateReferencedTableValue(server, entryJson, visiting);
-			case "group", "sequence" -> estimateChildEntriesSum(server, entryJson.getAsJsonArray("children"), visiting);
-			case "alternatives" -> estimateChildEntriesAverage(server, entryJson.getAsJsonArray("children"), visiting);
-			case "tag" -> estimateTagEntryValue(server, entryJson);
-			case "empty", "dynamic" -> 0.0;
-			default -> estimateChildEntriesAverage(server, entryJson.getAsJsonArray("children"), visiting);
-		};
+			List<String> types = new ArrayList<>();
+			unpriced.forEach((type, count) -> types.add(type + " (" + count + ")"));
+			Locks.LOGGER.info("Loot valuation read {} chest loot tables ({} in total): {} priced, {} partly and {} not priceable. Entry types without a price: {}."
+				+ " Such loot follows 'Unknown Loot Table Policy'; '/locks generation explain-loot <table>' explains one table.",
+				chests, snap.models.size(), complete, partial, unknown, String.join(", ", types.subList(0, Math.min(types.size(), 12))));
+		}
 	}
 
-	private static double estimateItemEntryValue(JsonObject entryJson)
+	/** Item values from the registries and the compiled settings: the formula documented in '[Loot-Scaled Locks]'. */
+	private record RegistryPricing(LootValueSettings settings) implements LootValueEstimator.Pricing
 	{
-		ResourceLocation itemId = ResourceLocation.tryParse(GsonHelper.getAsString(entryJson, "name", ""));
-		if (itemId == null)
-			return 0;
-
-		Item item = BuiltInRegistries.ITEM.get(itemId);
-		if (item == null)
-			return 0;
-
-		double count = 1.0;
-		double enchantLevels = 0.0;
-		JsonArray functions = entryJson.getAsJsonArray("functions");
-		if (functions != null)
-			for (JsonElement functionElement : functions)
-			{
-				if (!functionElement.isJsonObject())
-					continue;
-				JsonObject functionJson = functionElement.getAsJsonObject();
-				String functionType = normalizeType(GsonHelper.getAsString(functionJson, "function", ""));
-				switch (functionType)
+		@Override
+		public double stackValue(String item, double count, double enchantLevels)
+		{
+			ResourceLocation id = ResourceLocation.tryParse(item);
+			if(id == null || count <= 0d || !BuiltInRegistries.ITEM.containsKey(id))
+				return Double.NaN;
+			Item value = BuiltInRegistries.ITEM.get(id);
+			if(value == null || value == Items.AIR)
+				return Double.NaN;
+			double base = this.settings.itemValues().getOrDefault(item, this.settings.defaultItemValue());
+			Rarity rarity = value.getDefaultInstance().getRarity();
+			if(enchantLevels > 0d)
+				rarity = switch(rarity)
 				{
-					case "set_count" -> {
-						double value = getNumberProviderAverage(functionJson.get("count"), count);
-						count = GsonHelper.getAsBoolean(functionJson, "add", false) ? count + value : value;
-					}
-					case "limit_count" -> count = clampCount(count, functionJson);
-					case "set_enchantments" -> enchantLevels += estimateSetEnchantments(functionJson);
-					case "enchant_with_levels" -> enchantLevels += getNumberProviderAverage(functionJson.get("levels"), 10.0) / 6.0;
-					case "enchant_randomly" -> enchantLevels += 4.0;
-					default -> {}
-				}
-			}
-
-		return getItemValue(item, count, enchantLevels);
-	}
-
-	private static double estimateReferencedTableValue(MinecraftServer server, JsonObject entryJson, Set<ResourceLocation> visiting)
-	{
-		ResourceLocation tableId = ResourceLocation.tryParse(GsonHelper.getAsString(entryJson, "name", ""));
-		if (tableId == null)
-			return 0;
-
-		Double referencedValue = computeLootValue(server, tableId, visiting);
-		return referencedValue == null ? 0.0 : referencedValue;
-	}
-
-	private static double estimateTagEntryValue(MinecraftServer server, JsonObject entryJson)
-	{
-		ResourceLocation tagId = ResourceLocation.tryParse(GsonHelper.getAsString(entryJson, "name", ""));
-		if (tagId == null)
-			return 0;
-
-		var itemRegistry = server.registryAccess().registryOrThrow(Registries.ITEM);
-		TagKey<Item> tagKey = TagKey.create(Registries.ITEM, tagId);
-		var tag = itemRegistry.getTag(tagKey).orElse(null);
-		if (tag == null)
-			return 0;
-
-		double total = 0;
-		int count = 0;
-		for (Holder<Item> holder : tag)
-		{
-			total += getItemValue(holder.value(), 1.0, 0.0);
-			count++;
-		}
-		if (count == 0)
-			return 0;
-		return total / count;
-	}
-
-	private static double estimateChildEntriesSum(MinecraftServer server, JsonArray children, Set<ResourceLocation> visiting)
-	{
-		if (children == null || children.isEmpty())
-			return 0;
-
-		double total = 0;
-		for (JsonElement childElement : children)
-			if (childElement.isJsonObject())
-				total += estimateEntryValue(server, childElement.getAsJsonObject(), visiting);
-		return total;
-	}
-
-	private static double estimateChildEntriesAverage(MinecraftServer server, JsonArray children, Set<ResourceLocation> visiting)
-	{
-		if (children == null || children.isEmpty())
-			return 0;
-
-		double total = 0;
-		int count = 0;
-		for (JsonElement childElement : children)
-			if (childElement.isJsonObject())
+					case COMMON, UNCOMMON -> Rarity.RARE;
+					case RARE -> Rarity.EPIC;
+					default -> rarity;
+				};
+			double rarityMultiplier = switch(rarity)
 			{
-				total += estimateEntryValue(server, childElement.getAsJsonObject(), visiting);
-				count++;
-			}
-		return count == 0 ? 0 : total / count;
-	}
-
-	private static double clampCount(double count, JsonObject functionJson)
-	{
-		JsonElement limitElement = functionJson.get("limit");
-		JsonObject limitJson = limitElement != null && limitElement.isJsonObject() ? limitElement.getAsJsonObject() : functionJson;
-		double min = getNumberProviderAverage(limitJson.get("min"), Double.NEGATIVE_INFINITY);
-		double max = getNumberProviderAverage(limitJson.get("max"), Double.POSITIVE_INFINITY);
-		return Math.max(min, Math.min(max, count));
-	}
-
-	private static double estimateSetEnchantments(JsonObject functionJson)
-	{
-		JsonElement enchantmentsElement = functionJson.get("enchantments");
-		if (enchantmentsElement == null || enchantmentsElement.isJsonNull())
-			return 0;
-
-		double total = 0;
-		if (enchantmentsElement.isJsonObject())
-		{
-			for (Map.Entry<String, JsonElement> entry : enchantmentsElement.getAsJsonObject().entrySet())
-				total += getNumberProviderAverage(entry.getValue(), 1.0);
-		}
-		else if (enchantmentsElement.isJsonArray())
-		{
-			for (JsonElement enchantmentElement : enchantmentsElement.getAsJsonArray())
-				if (enchantmentElement.isJsonObject())
-					total += getNumberProviderAverage(enchantmentElement.getAsJsonObject().get("level"), 1.0);
-		}
-		return total;
-	}
-
-	private static double getNumberProviderAverage(JsonElement element, double fallback)
-	{
-		if (element == null || element.isJsonNull())
-			return fallback;
-		if (element.isJsonPrimitive() && element.getAsJsonPrimitive().isNumber())
-			return element.getAsDouble();
-		if (!element.isJsonObject())
-			return fallback;
-
-		JsonObject json = element.getAsJsonObject();
-		String type = normalizeType(GsonHelper.getAsString(json, "type", "minecraft:constant"));
-		return switch (type)
-		{
-			case "constant" -> getNumberProviderAverage(json.get("value"), fallback);
-			case "uniform" -> (getNumberProviderAverage(json.get("min"), fallback) + getNumberProviderAverage(json.get("max"), fallback)) / 2.0;
-			case "binomial" -> getNumberProviderAverage(json.get("n"), 1.0) * getNumberProviderAverage(json.get("p"), 0.0);
-			default -> fallback;
-		};
-	}
-
-	private static String normalizeType(String type)
-	{
-		int separator = type.indexOf(':');
-		return separator >= 0 ? type.substring(separator + 1) : type;
-	}
-
-	private static double getItemValue(Item item, double count, double enchantLevels)
-	{
-		if (item == null || count <= 0)
-			return 0;
-
-		ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(item);
-		double base = LocksConfig.itemValueOverrides != null && itemId != null
-			? LocksConfig.itemValueOverrides.getOrDefault(itemId, LocksConfig.DEFAULT_ITEM_VALUE.get())
-			: LocksConfig.DEFAULT_ITEM_VALUE.get();
-
-		Rarity rarity = item.getDefaultInstance().getRarity();
-		if (enchantLevels > 0)
-			rarity = switch (rarity)
-			{
-				case COMMON, UNCOMMON -> Rarity.RARE;
-				case RARE -> Rarity.EPIC;
-				default -> rarity;
+				case UNCOMMON -> this.settings.uncommonMultiplier();
+				case RARE -> this.settings.rareMultiplier();
+				case EPIC -> this.settings.epicMultiplier();
+				default -> this.settings.commonMultiplier();
 			};
-		double rarityMult = switch (rarity)
-		{
-			case UNCOMMON -> LocksConfig.RARITY_UNCOMMON_MULT.get();
-			case RARE -> LocksConfig.RARITY_RARE_MULT.get();
-			case EPIC -> LocksConfig.RARITY_EPIC_MULT.get();
-			default -> LocksConfig.RARITY_COMMON_MULT.get();
-		};
+			return base * rarityMultiplier * (1d + enchantLevels * this.settings.enchantBonus()) * Math.sqrt(count);
+		}
 
-		double enchMult = 1.0 + enchantLevels * LocksConfig.ENCHANT_VALUE_BONUS.get();
-		return base * rarityMult * enchMult * Math.sqrt(count);
+		@Override
+		public List<String> tagItems(String tag)
+		{
+			ResourceLocation id = ResourceLocation.tryParse(tag);
+			if(id == null)
+				return List.of();
+			var named = BuiltInRegistries.ITEM.getTag(TagKey.create(Registries.ITEM, id));
+			if(named.isEmpty())
+				return List.of();
+			List<String> items = new ArrayList<>();
+			for(Holder<Item> holder : named.get())
+			{
+				ResourceLocation key = BuiltInRegistries.ITEM.getKey(holder.value());
+				if(key != null)
+					items.add(key.toString());
+			}
+			return items;
+		}
 	}
 }

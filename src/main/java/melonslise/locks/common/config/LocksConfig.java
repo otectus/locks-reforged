@@ -1,33 +1,37 @@
 package melonslise.locks.common.config;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.NavigableMap;
-import java.util.Optional;
-import java.util.TreeMap;
-
-import javax.annotation.Nullable;
 
 import com.google.common.collect.Lists;
 
 import melonslise.locks.Locks;
 import melonslise.locks.common.init.LockTypeRegistry;
-import melonslise.locks.common.util.LocksUtil;
-import net.minecraft.core.Holder;
-import net.minecraft.core.HolderSet;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.RandomSource;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.enchantment.Enchantment;
-import net.minecraft.world.item.enchantment.EnchantmentHelper;
-import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.RandomSource;
 import net.neoforged.neoforge.common.ModConfigSpec;
+import melonslise.locks.common.worldgen.GenerationConfig;
+import melonslise.locks.common.worldgen.LockGenerationPolicy;
+import java.util.ArrayList;
+import java.util.function.Function;
+import melonslise.locks.common.item.LockItem;
+import melonslise.locks.common.worldgen.GeneratedLocks;
+import melonslise.locks.common.worldgen.IdMatcher;
+import melonslise.locks.common.worldgen.LockPool;
+import melonslise.locks.common.worldgen.LootTierTable;
+import melonslise.locks.common.worldgen.BlockMatcher;
+import melonslise.locks.common.worldgen.locks.ContainerSettings;
+import melonslise.locks.common.worldgen.locks.DiagnosticsLevel;
+import melonslise.locks.common.worldgen.locks.LootValueSettings;
+import melonslise.locks.common.worldgen.locks.UnknownLootPolicy;
 
 public final class LocksConfig
 {
@@ -63,13 +67,42 @@ public final class LocksConfig
 	public static final ModConfigSpec.ConfigValue<List<? extends Double>> LOOT_VALUE_TIERS;
 	public static final ModConfigSpec.ConfigValue<List<? extends String>> ITEM_VALUE_OVERRIDES;
 
-	// The pool Locks' own worldgen/trade enchanting draws from. Disabled enchantments are excluded from that
-	// pool only (doc §29): they stay in the enchanting table and in vanilla loot, and are simply read as level 0.
-	public static final TagKey<Enchantment> GENERATED = TagKey.create(Registries.ENCHANTMENT, Locks.id("generated"));
+	// Generation targets (automatic generation only)
+	public static final ModConfigSpec.ConfigValue<List<? extends String>> GENERATION_DIMENSION_DENYLIST;
+	public static final ModConfigSpec.ConfigValue<List<? extends String>> CONTAINER_LOOT_TABLE_DENYLIST;
+	public static final ModConfigSpec.ConfigValue<List<? extends String>> CONTAINER_LOOT_TABLE_ALLOWLIST;
+	public static final ModConfigSpec.BooleanValue GENERATE_CHEST_LOCKS;
+	public static final ModConfigSpec.BooleanValue GENERATE_TRAPPED_CHEST_LOCKS;
+	public static final ModConfigSpec.BooleanValue GENERATE_BARREL_LOCKS;
+	public static final ModConfigSpec.DoubleValue BARREL_GENERATION_CHANCE;
+	public static final ModConfigSpec.BooleanValue BARREL_REQUIRES_LOOT_TABLE;
+	public static final ModConfigSpec.BooleanValue GENERATE_DOOR_LOCKS;
+	public static final ModConfigSpec.DoubleValue DOOR_GENERATION_CHANCE;
+	public static final ModConfigSpec.BooleanValue DOOR_STRUCTURE_ONLY;
+	public static final ModConfigSpec.ConfigValue<List<? extends String>> DOOR_GENERATED_LOCKS;
+	public static final ModConfigSpec.ConfigValue<List<? extends Integer>> DOOR_GENERATED_LOCK_WEIGHTS;
+	public static final ModConfigSpec.ConfigValue<List<? extends String>> DOOR_STRUCTURE_ALLOWLIST;
+	public static final ModConfigSpec.ConfigValue<List<? extends String>> DOOR_STRUCTURE_DENYLIST;
 
-	public static NavigableMap<Integer, Item> weightedGeneratedLocks;
-	public static int weightTotal;
-	public static NavigableMap<Double, Item> lootValueTierMap;
+	// Generated containers: discovery, valuation fallbacks and diagnostics shared by every automatic pass
+	public static final ModConfigSpec.BooleanValue ENABLE_GENERATED_CONTAINER_LOCKS;
+	public static final ModConfigSpec.BooleanValue INCLUDE_PREFILLED_CONTAINERS;
+	public static final ModConfigSpec.BooleanValue ENABLE_MODDED_CONTAINER_ADAPTERS;
+	public static final ModConfigSpec.BooleanValue INCLUDE_LOOTR_CONTAINERS;
+	public static final ModConfigSpec.ConfigValue<List<? extends String>> GENERATED_CONTAINER_BLOCK_ALLOWLIST;
+	public static final ModConfigSpec.ConfigValue<List<? extends String>> GENERATED_CONTAINER_BLOCK_DENYLIST;
+	public static final ModConfigSpec.EnumValue<UnknownLootPolicy> UNKNOWN_LOOT_TABLE_POLICY;
+	public static final ModConfigSpec.ConfigValue<String> UNKNOWN_LOOT_DEFAULT_TIER;
+	public static final ModConfigSpec.EnumValue<DiagnosticsLevel> GENERATION_DIAGNOSTICS;
+	public static final ModConfigSpec.ConfigValue<List<? extends String>> LOOT_TABLE_VALUE_OVERRIDES;
+	public static final ModConfigSpec.ConfigValue<List<? extends String>> LOOT_ENTRY_TYPE_VALUES;
+
+	// The compiled generation policy, rebuilt atomically on every load/reload. Worker threads read only this.
+	private static volatile GenerationConfig generation = GenerationConfig.INACTIVE;
+
+	// The pool Locks' own generation enchanting draws from (generated chest, barrel and door locks). Selection runs
+	// under the generated_locks acquisition source, so disabled or zero-weight enchantments never enter the roll.
+	public static final TagKey<Enchantment> GENERATED = TagKey.create(Registries.ENCHANTMENT, Locks.id("generated"));
 	public static Map<ResourceLocation, Double> itemValueOverrides;
 
 	static
@@ -77,12 +110,15 @@ public final class LocksConfig
 		ModConfigSpec.Builder cfg = new ModConfigSpec.Builder();
 
 		GENERATION_CHANCE = cfg
-			.comment("Chance that a generated chest receives a lock. Set to 1.0 for every chest, lower to skip some.",
+			.comment("Chance that an eligible generated chest receives a lock. Set to 1.0 for every chest, lower to skip some.",
+				"Barrels use this too unless [Generation Targets.Barrels] 'Barrel Generation Chance' overrides it.",
 				"Renamed from 'Generation Chance' in 1.5.0 to reset stale configs where the old key was marked as unused.")
-			.defineInRange("Lock Generation Chance", 1.0d, 0d, 1d);
+			.defineInRange("Lock Generation Chance", LockGenerationPolicy.Settings.DEFAULTS.baseChance(), 0d, 1d);
 		GENERATION_ENCHANT_CHANCE = cfg
-			.comment("Chance to randomly enchant a generated lock during world generation. Set to 0 to disable")
-			.defineInRange("Generation Enchant Chance", 0.4d, 0d, 1d);
+			.comment("Chance that a newly generated lock (chest, barrel or door) attempts enchantment selection. Set to 0 to disable.",
+				"Which enchantments can appear, and how often each does, is set by [Enchantments.Acquisition] in the server config",
+				"(source 'generated_locks'); disabled enchantments are never selected.")
+			.defineInRange("Generation Enchant Chance", LockGenerationPolicy.Settings.DEFAULTS.enchantChance(), 0d, 1d);
 		GENERATED_LOCKS = cfg
 			.comment("Items that can be generated as locks (must be instance of LockItem in code!)")
 			.defineList("Generated Locks", Lists.newArrayList("locks:wood_lock", "locks:copper_lock", "locks:iron_lock", "locks:steel_lock", "locks:gold_lock", "locks:diamond_lock", "locks:netherite_lock"), e -> e instanceof String);
@@ -92,6 +128,138 @@ public final class LocksConfig
 		RANDOMIZE_LOADED_LOCKS = cfg
 			.comment("Randomize lock IDs and combinations when loading them from a structure file. Randomization works just like during world generation")
 			.define("Randomize Loaded Locks", false);
+
+		LockGenerationPolicy.Settings defaults = LockGenerationPolicy.Settings.DEFAULTS;
+		cfg.comment("Which naturally generated blocks receive locks. These switches control AUTOMATIC generation only: they never",
+				"affect manual lock placement, locks that already exist, or the '/locks ensure' command.",
+				"Changes apply to chunks generated from now on and to Respawning Structures respawns. Areas that were already",
+				"generated are never rescanned or relocked, including when this update is first installed.",
+				"Blocks in the block tag 'locks:generation_blacklist' are never locked automatically, whatever their category.",
+				"On a server, the server's copy of this file decides world generation.").push("Generation Targets");
+		GENERATION_DIMENSION_DENYLIST = cfg
+			.comment("Dimensions where no lock is generated automatically. Exact dimension ids, e.g. 'minecraft:the_nether'.")
+			.defineList("Generation Dimension Denylist", Lists.newArrayList(), e -> e instanceof String);
+		CONTAINER_LOOT_TABLE_DENYLIST = cfg
+			.comment("Loot tables whose chests and barrels never receive a generated lock, e.g. starter or reward chests.",
+				"Exact ids ('minecraft:chests/spawn_bonus_chest'), or a prefix ending in '*' ('mymod:chests/rewards/*', 'mymod:*').",
+				"Manual locks on these containers are unaffected.")
+			.defineList("Container Loot Table Denylist", Lists.newArrayList(), e -> e instanceof String);
+		CONTAINER_LOOT_TABLE_ALLOWLIST = cfg
+			.comment("If not empty, only chests and barrels with these loot tables receive a generated lock. Same formats as the",
+				"denylist, which always wins. Empty (the default) allows every loot table. Prefilled containers have no loot table",
+				"and are not affected by either list.")
+			.defineList("Container Loot Table Allowlist", Lists.newArrayList(), e -> e instanceof String);
+		cfg.push("Chests");
+		GENERATE_CHEST_LOCKS = cfg
+			.comment("Lock eligible naturally generated chests: chests that still have an unresolved loot table, and with",
+				"[Generated Containers] 'Include Prefilled Containers' also generated chests that already hold items.")
+			.define("Generate Chest Locks", defaults.chests());
+		GENERATE_TRAPPED_CHEST_LOCKS = cfg
+			.comment("Also lock eligible generated trapped chests (the vanilla trapped chest, TrappedChestBlock subclasses and the",
+				"'forge:chests/trapped' block tag). false leaves trapped chests unlocked while ordinary chests are still locked.")
+			.define("Generate Trapped Chest Locks", ContainerSettings.DEFAULTS.trappedChests());
+		cfg.pop();
+		cfg.push("Barrels");
+		GENERATE_BARREL_LOCKS = cfg
+			.comment("Lock eligible naturally generated barrels. This does not lock every barrel: the chance, the loot table",
+				"requirement, loot-value thresholds, exclusions and existing locks all still apply, and barrels players place",
+				"are never locked automatically.")
+			.define("Generate Barrel Locks", defaults.barrels());
+		BARREL_GENERATION_CHANCE = cfg
+			.comment("Chance that an eligible barrel receives a lock. -1 uses 'Lock Generation Chance'; otherwise 0.0 to 1.0.")
+			.defineInRange("Barrel Generation Chance", defaults.barrelChanceOverride(), -1.0d, 1.0d);
+		BARREL_REQUIRES_LOOT_TABLE = cfg
+			.comment("Only lock barrels that still have an unresolved loot table, exactly like chests. false also locks other",
+				"barrels found during world generation and structure respawns (never player-placed ones); those have no loot",
+				"to value, so their tier comes from 'Generated Locks' / 'Generated Lock Chances'.")
+			.define("Barrel Requires Loot Table", defaults.barrelRequiresLootTable());
+		cfg.pop();
+		cfg.comment("Door generation is OFF by default. Turning it on locks doors inside generated structures, which can shut",
+				"players without lock picks out of village houses and similar buildings and changes how those structures play.",
+				"Each door leaf (both halves) gets at most one lock record, so a pair of doors is two separate locks. A locked",
+				"door keeps out villagers, redstone and door-breaking zombies; it stays pickable from both sides.").push("Doors");
+		GENERATE_DOOR_LOCKS = cfg
+			.comment("Lock doors in naturally generated structures.")
+			.define("Generate Door Locks", defaults.doors());
+		DOOR_GENERATION_CHANCE = cfg
+			.comment("Chance per door leaf, rolled once when the leaf is generated.")
+			.defineInRange("Door Generation Chance", defaults.doorChance(), 0.0d, 1.0d);
+		DOOR_STRUCTURE_ONLY = cfg
+			.comment("Only lock doors inside the pieces of generated structures (villages, igloos, mansions and the like).",
+				"false also locks doors placed by other world-generation features.")
+			.define("Door Structure Only", defaults.doorStructureOnly());
+		DOOR_GENERATED_LOCKS = cfg
+			.comment("Lock items used for generated door locks. Doors have no loot to value, so they use this separate pool.")
+			.defineList("Door Generated Locks", Lists.newArrayList(LockGenerationPolicy.DEFAULT_DOOR_LOCKS), e -> e instanceof String);
+		DOOR_GENERATED_LOCK_WEIGHTS = cfg
+			.comment("Relative weights for 'Door Generated Locks', in the same order. 0 removes an entry.")
+			.defineList("Door Generated Lock Weights", Lists.newArrayList(LockGenerationPolicy.DEFAULT_DOOR_LOCK_WEIGHTS), e -> e instanceof Integer);
+		DOOR_STRUCTURE_ALLOWLIST = cfg
+			.comment("Structures whose doors may be locked. Empty allows every structure. Exact ids ('minecraft:village_plains'),",
+				"prefixes ending in '*' ('minecraft:village_*') or structure tags ('#minecraft:village').")
+			.defineList("Door Structure Allowlist", Lists.newArrayList(), e -> e instanceof String);
+		DOOR_STRUCTURE_DENYLIST = cfg
+			.comment("Structures whose doors are never locked, in the same formats. Deny entries win over the allowlist.")
+			.defineList("Door Structure Denylist", Lists.newArrayList(), e -> e instanceof String);
+		cfg.pop(); // Doors
+		cfg.pop(); // Generation Targets
+
+		ContainerSettings containers = ContainerSettings.DEFAULTS;
+		cfg.comment("How generated chests and barrels are found and valued, by every automatic pass: the world-generation feature,",
+				"a one-time check of each newly generated chunk once it is complete (which also catches loot containers that features",
+				"in neighbouring chunks place after the feature ran, or whose block-entity data was still pending), Respawning Structures",
+				"respawns, and mods that report placed structures through the Locks Reforged generation API.",
+				"Category switches, chances and the loot-table lists stay in [Generation Targets].",
+				"Only newly generated chunks are affected. Chunks that already existed, including every chunk of a world created with",
+				"an earlier version, are never scanned or relocked automatically, so chests players placed or opened there stay as",
+				"they are. '/locks generation inspect', 'stats' and 'explain-loot' show what the passes decide and why.").push("Generated Containers");
+		ENABLE_GENERATED_CONTAINER_LOCKS = cfg
+			.comment("Master switch for automatically generated chest and barrel locks. false turns off every pass above.",
+				"Manual locks, existing locks, '/locks ensure' and door generation are unaffected.")
+			.define("Enable Generated Container Locks", containers.enabled());
+		INCLUDE_PREFILLED_CONTAINERS = cfg
+			.comment("Also lock generated containers that hold items but have no loot table, for structures that ship filled chests.",
+				"Their tier comes from the value of the items they hold. Only trusted in freshly generated chunks, never in respawns or",
+				"other existing chunks. Empty containers without a loot table stay unlocked.")
+			.define("Include Prefilled Containers", containers.prefilled());
+		ENABLE_MODDED_CONTAINER_ADAPTERS = cfg
+			.comment("Let containers from other mods take part: chests that use the vanilla chest properties with a loot-container",
+				"block entity, barrels that extend the vanilla barrel or are in #locks:barrel_targets (vanilla blocks listed there are",
+				"not affected by this switch), and adapters other mods register. Machines and other inventories are never locked just",
+				"because they store items.")
+			.define("Enable Modded Container Adapters", containers.moddedAdapters());
+		INCLUDE_LOOTR_CONTAINERS = cfg
+			.comment("Opt in to locking Lootr containers that generation finds. A lock is shared world state, one lock for every",
+				"player, and unlocking never rolls anyone's per-player loot. Lootr converts vanilla loot chests some time after",
+				"their chunk loads; a vanilla chest that was locked before it was converted keeps its lock either way.")
+			.define("Include Lootr Containers", containers.lootr());
+		GENERATED_CONTAINER_BLOCK_ALLOWLIST = cfg
+			.comment("If not empty, only these container blocks receive generated locks. Exact ids ('minecraft:barrel'), prefixes",
+				"ending in '*' ('somemod:*') or block tags ('#forge:chests'). Never affects which blocks players can lock by hand",
+				"('Lockable Blocks' and 'Lockable Tags' in the server config), although a generated lock also needs those to allow the block.")
+			.defineList("Generated Container Block Allowlist", Lists.newArrayList(), e -> e instanceof String);
+		GENERATED_CONTAINER_BLOCK_DENYLIST = cfg
+			.comment("Container blocks that never receive generated locks, in the same formats. Wins over the allowlist.")
+			.defineList("Generated Container Block Denylist", Lists.newArrayList(), e -> e instanceof String);
+		UNKNOWN_LOOT_TABLE_POLICY = cfg
+			.comment("What a generated container gets when its loot cannot be fully valued, such as a modded loot table with entry types",
+				"Locks Reforged cannot price. Fully understood tables always follow 'Loot Value Tiers', including 'no lock below the",
+				"lowest threshold'.",
+				"  WEIGHTED_RANDOM_LOCK - default. A lock from 'Generated Locks' / 'Generated Lock Chances'.",
+				"  SKIP_UNKNOWN         - no lock.",
+				"  USE_CONFIGURED_TIER  - the lock item in 'Unknown Loot Default Tier'.",
+				"When only part of a table is unpriced, the lock is never weaker than the tier the priced part already reaches, and",
+				"SKIP_UNKNOWN still uses that tier. 'Lock Generation Chance' applies first, as for every container.")
+			.defineEnum("Unknown Loot Table Policy", containers.unknownPolicy());
+		UNKNOWN_LOOT_DEFAULT_TIER = cfg
+			.comment("The lock item USE_CONFIGURED_TIER uses. Must be a registered lock item.")
+			.define("Unknown Loot Default Tier", "locks:iron_lock");
+		GENERATION_DIAGNOSTICS = cfg
+			.comment("How much the generated-container passes write to the log. OFF writes nothing per chunk or container; the counters",
+				"behind '/locks generation stats' are kept either way. SUMMARY logs one line per dimension every five minutes while",
+				"generation runs, and at shutdown. DEBUG also logs every container decision and its reason; use it briefly.")
+			.defineEnum("Generation Diagnostics", containers.diagnostics());
+		cfg.pop(); // Generated Containers
 
 		// Lock Stats section
 		cfg.comment("Override built-in lock stats without datapacks. Set any value to -1 to use the JSON default.",
@@ -165,7 +333,9 @@ public final class LocksConfig
 		cfg.pop(); // Lockpick Stats
 
 		// Loot-Scaled Locks section
-		cfg.comment("When enabled, lock tier is determined by the value of a chest's loot table contents instead of random weighted selection. Chests below the minimum value threshold get no lock at all.").push("Loot-Scaled Locks");
+		cfg.comment("When enabled, lock tier is determined by the value of a chest's loot table contents instead of random weighted selection. Chests below the minimum value threshold get no lock at all.",
+				"Values are estimates of one fill at a luck of 0, read from the loot table files; no loot is ever rolled to price a container.",
+				"Loot that cannot be fully priced follows [Generated Containers] 'Unknown Loot Table Policy' instead of counting as worthless.").push("Loot-Scaled Locks");
 		LOOT_SCALED_LOCKS = cfg
 			.comment("Enable loot-value-based lock tier selection. When disabled, the random weighted system (Generation Chance + Generated Lock Chances) is used instead")
 			.define("Enable Loot-Scaled Locks", true);
@@ -219,6 +389,18 @@ public final class LocksConfig
 				"minecraft:iron_ingot=2.0",
 				"minecraft:gold_ingot=3.0"
 			), e -> e instanceof String && ((String) e).contains("="));
+		LOOT_TABLE_VALUE_OVERRIDES = cfg
+			.comment("Set the value of specific loot tables directly, replacing the estimate. Format 'namespace:path=value', exact ids",
+				"only, e.g. 'apotheosis:chests/tome_tower=45.0'. A value below the lowest 'Loot Value Tiers' threshold means no lock.",
+				"Also applies where another table includes this one through a loot_table entry.")
+			.defineList("Loot Table Value Overrides", Lists.newArrayList(), e -> e instanceof String);
+		LOOT_ENTRY_TYPE_VALUES = cfg
+			.comment("The value of one draw of a loot entry type Locks Reforged cannot price itself. Format 'namespace:type=value',",
+				"e.g. 'apotheosis:random_gem=6.0' or 'apotheosis:random_affix_item=8.0'. Priced without a value here: vanilla item,",
+				"tag, loot_table, empty, group, sequence and alternatives entries, and Placebo's 'placebo:stack_entry'. Every other",
+				"type is unpriced unless listed, and unpriced loot follows 'Unknown Loot Table Policy'. 'Loot Table Value Overrides'",
+				"win over this list.")
+			.defineList("Loot Entry Type Values", Lists.newArrayList(), e -> e instanceof String);
 		cfg.pop(); // Loot-Scaled Locks
 
 		SPEC = cfg.build();
@@ -226,111 +408,140 @@ public final class LocksConfig
 
 	private LocksConfig() {}
 
-	// https://gist.github.com/raws/1667807
 	public static void init()
 	{
-		weightedGeneratedLocks = new TreeMap<>();
-		weightTotal = 0;
-		List<? extends String> locks = GENERATED_LOCKS.get();
-		List<? extends Integer> weights = GENERATED_LOCK_WEIGHTS.get();
-		if (weights.size() != locks.size())
-			Locks.LOGGER.warn("Generated Lock Chances list size ({}) doesn't match Generated Locks list size ({}). Some locks may not appear.", weights.size(), locks.size());
-		for(int a = 0; a < Math.min(locks.size(), weights.size()); ++a)
-		{
-			weightTotal += weights.get(a);
-			weightedGeneratedLocks.put(weightTotal, BuiltInRegistries.ITEM.get(ResourceLocation.parse(locks.get(a))));
-		}
+		GenerationConfig compiled = compileGeneration(generation);
+		publishGeneration(compiled);
 
-		// Build loot value tier map
-		lootValueTierMap = new TreeMap<>();
-		List<? extends Double> tiers = LOOT_VALUE_TIERS.get();
-		if (tiers.size() != locks.size())
-			Locks.LOGGER.warn("Loot Value Tiers list size ({}) doesn't match Generated Locks list size ({}). Some lock tiers may be unreachable.", tiers.size(), locks.size());
-		for(int a = 0; a < Math.min(locks.size(), tiers.size()); ++a)
-			lootValueTierMap.put(tiers.get(a), BuiltInRegistries.ITEM.get(ResourceLocation.parse(locks.get(a))));
-
-		// Parse item value overrides
-		itemValueOverrides = new HashMap<>();
-		for (String entry : ITEM_VALUE_OVERRIDES.get())
-		{
-			int eq = entry.indexOf('=');
-			if (eq <= 0 || eq >= entry.length() - 1)
-			{
-				Locks.LOGGER.warn("Invalid item value override entry: '{}'. Expected format: 'modid:item=value'", entry);
-				continue;
-			}
-			try
-			{
-				ResourceLocation itemId = ResourceLocation.parse(entry.substring(0, eq));
-				double value = Double.parseDouble(entry.substring(eq + 1));
-				itemValueOverrides.put(itemId, value);
-			}
-			catch (Exception e)
-			{
-				Locks.LOGGER.warn("Failed to parse item value override '{}': {}", entry, e.getMessage());
-			}
-		}
+		// Kept for callers predating LootValueSettings; valuation reads the compiled settings.
+		Map<ResourceLocation, Double> overrides = new HashMap<>();
+		compiled.lootValues().itemValues().forEach((id, value) -> overrides.put(ResourceLocation.parse(id), value));
+		itemValueOverrides = overrides;
 	}
 
-	public static boolean canEnchant(RandomSource rng)
+	/** The compiled generation policy currently in force. Safe to read from any thread. */
+	public static GenerationConfig generation()
 	{
-		return LocksUtil.chance(rng, GENERATION_ENCHANT_CHANCE.get());
+		return generation;
+	}
+
+	private static void publishGeneration(GenerationConfig next)
+	{
+		generation = next;
 	}
 
 	/**
-	 * Returns a lock ItemStack based on the total loot value, or {@link ItemStack#EMPTY} if the value
-	 * is below all thresholds (meaning no lock should be generated for this chest).
+	 * Validates the generation lists and builds an immutable policy. Every rejected value is logged once per load,
+	 * naming its key. If a pool that is configured with entries comes out completely empty (every entry invalid), the
+	 * previous valid pool is kept instead, so a typo in a reload cannot silently switch generation off.
+	 */
+	static GenerationConfig compileGeneration(GenerationConfig previous)
+	{
+		List<String> diagnostics = new ArrayList<>();
+		LockGenerationPolicy.Settings settings = new LockGenerationPolicy.Settings(
+			GENERATE_CHEST_LOCKS.get(), GENERATE_BARREL_LOCKS.get(), GENERATE_DOOR_LOCKS.get(),
+			GENERATION_CHANCE.get(), BARREL_GENERATION_CHANCE.get(), BARREL_REQUIRES_LOOT_TABLE.get(),
+			DOOR_GENERATION_CHANCE.get(), DOOR_STRUCTURE_ONLY.get(), GENERATION_ENCHANT_CHANCE.get());
+		double barrel = settings.barrelChanceOverride();
+		if(barrel < 0d && barrel != -1d)
+			diagnostics.add("'Barrel Generation Chance' = " + barrel + " is negative but not -1; treating it as -1 (inherit 'Lock Generation Chance')");
+
+		List<? extends String> locks = GENERATED_LOCKS.get();
+		LockPool<Item> randomPool = LockPool.parse("Generated Locks", locks, "Generated Lock Chances", GENERATED_LOCK_WEIGHTS.get(),
+			lockItemResolver("Generated Locks", diagnostics), diagnostics);
+		LootTierTable<Item> tiers = LootTierTable.parse("Generated Locks", locks, "Loot Value Tiers", LOOT_VALUE_TIERS.get(),
+			lockItemResolver("Generated Locks", new ArrayList<>()), diagnostics);
+		LockPool<Item> doorPool = LockPool.parse("Door Generated Locks", DOOR_GENERATED_LOCKS.get(), "Door Generated Lock Weights", DOOR_GENERATED_LOCK_WEIGHTS.get(),
+			lockItemResolver("Door Generated Locks", diagnostics), diagnostics);
+
+		if(randomPool.isEmpty() && hasPositiveWeight(GENERATED_LOCK_WEIGHTS.get()) && !previous.randomPool().isEmpty())
+		{
+			diagnostics.add("'Generated Locks' produced no valid entry; keeping the previous valid pool");
+			randomPool = previous.randomPool();
+		}
+		if(tiers.isEmpty() && !locks.isEmpty() && !LOOT_VALUE_TIERS.get().isEmpty() && !previous.tiers().isEmpty())
+		{
+			diagnostics.add("'Loot Value Tiers' produced no valid tier; keeping the previous valid tiers");
+			tiers = previous.tiers();
+		}
+		if(doorPool.isEmpty() && hasPositiveWeight(DOOR_GENERATED_LOCK_WEIGHTS.get()) && !previous.doorPool().isEmpty())
+		{
+			diagnostics.add("'Door Generated Locks' produced no valid entry; keeping the previous valid pool");
+			doorPool = previous.doorPool();
+		}
+
+		ContainerSettings containers = new ContainerSettings(ENABLE_GENERATED_CONTAINER_LOCKS.get(), GENERATE_TRAPPED_CHEST_LOCKS.get(),
+			INCLUDE_PREFILLED_CONTAINERS.get(), ENABLE_MODDED_CONTAINER_ADAPTERS.get(), INCLUDE_LOOTR_CONTAINERS.get(),
+			UNKNOWN_LOOT_TABLE_POLICY.get(), GENERATION_DIAGNOSTICS.get());
+		Item unknownTier = lockItemResolver("Unknown Loot Default Tier", containers.unknownPolicy() == UnknownLootPolicy.USE_CONFIGURED_TIER ? diagnostics : new ArrayList<>())
+			.apply(UNKNOWN_LOOT_DEFAULT_TIER.get());
+		LootValueSettings lootValues = new LootValueSettings(DEFAULT_ITEM_VALUE.get(), ENCHANT_VALUE_BONUS.get(), RARITY_COMMON_MULT.get(),
+			RARITY_UNCOMMON_MULT.get(), RARITY_RARE_MULT.get(), RARITY_EPIC_MULT.get(),
+			LootValueSettings.parseValues("Item Value Overrides", ITEM_VALUE_OVERRIDES.get(), diagnostics),
+			LootValueSettings.parseValues("Loot Table Value Overrides", LOOT_TABLE_VALUE_OVERRIDES.get(), diagnostics),
+			LootValueSettings.parseValues("Loot Entry Type Values", LOOT_ENTRY_TYPE_VALUES.get(), diagnostics));
+
+		GenerationConfig compiled = new GenerationConfig(settings, containers, LOOT_SCALED_LOCKS.get(), lootValues, randomPool, tiers, unknownTier, doorPool,
+			IdMatcher.parse("Generation Dimension Denylist", GENERATION_DIMENSION_DENYLIST.get(), false, diagnostics),
+			IdMatcher.parse("Container Loot Table Denylist", CONTAINER_LOOT_TABLE_DENYLIST.get(), false, diagnostics),
+			IdMatcher.parse("Container Loot Table Allowlist", CONTAINER_LOOT_TABLE_ALLOWLIST.get(), false, diagnostics),
+			BlockMatcher.of(IdMatcher.parse("Generated Container Block Allowlist", GENERATED_CONTAINER_BLOCK_ALLOWLIST.get(), true, diagnostics)),
+			BlockMatcher.of(IdMatcher.parse("Generated Container Block Denylist", GENERATED_CONTAINER_BLOCK_DENYLIST.get(), true, diagnostics)),
+			IdMatcher.parse("Door Structure Allowlist", DOOR_STRUCTURE_ALLOWLIST.get(), true, diagnostics),
+			IdMatcher.parse("Door Structure Denylist", DOOR_STRUCTURE_DENYLIST.get(), true, diagnostics));
+		for(String diagnostic : diagnostics)
+			Locks.LOGGER.warn("locks-common.toml: {}", diagnostic);
+		return compiled;
+	}
+
+	private static boolean hasPositiveWeight(List<? extends Integer> weights)
+	{
+		for(Integer w : weights)
+			if(w != null && w > 0)
+				return true;
+		return false;
+	}
+
+	// Resolves one configured id to a registered LockItem, or explains in the diagnostics why it cannot.
+	private static Function<String, Item> lockItemResolver(String key, List<String> diagnostics)
+	{
+		return id ->
+		{
+			ResourceLocation location = ResourceLocation.tryParse(id == null ? "" : id);
+			if(location == null)
+			{
+				diagnostics.add("'" + key + "' entry '" + id + "' is not a valid item id; ignored");
+				return null;
+			}
+			if(!BuiltInRegistries.ITEM.containsKey(location))
+			{
+				diagnostics.add("'" + key + "' entry '" + id + "' is not a registered item; ignored");
+				return null;
+			}
+			Item item = BuiltInRegistries.ITEM.get(location);
+			if(!(item instanceof LockItem))
+			{
+				diagnostics.add("'" + key + "' entry '" + id + "' is not a lock item; ignored");
+				return null;
+			}
+			return item;
+		};
+	}
+
+	/**
+	 * A loot-scaled lock for a container whose loot was valued at {@code lootValue}, or {@link ItemStack#EMPTY} if the
+	 * value is below every tier (no lock for this container). Enchanted through the shared generation helper.
 	 */
 	public static ItemStack getLockForLootValue(double lootValue, RandomSource rng, RegistryAccess registries)
 	{
-		var entry = lootValueTierMap.floorEntry(lootValue);
-		if (entry == null)
-			return ItemStack.EMPTY;
-		ItemStack stack = new ItemStack(entry.getValue());
-		if (stack.isEmpty())
-			return ItemStack.EMPTY;
-		if (!canEnchant(rng))
-			return stack;
-		return enchantItem(rng, stack, registries);
+		Item item = generation.tiers().tierFor(lootValue);
+		return item == null ? ItemStack.EMPTY : GeneratedLocks.enchant(new ItemStack(item), rng, registries);
 	}
 
+	/** A lock from the weighted 'Generated Locks' pool, or {@link ItemStack#EMPTY} if the pool is empty. */
 	public static ItemStack getRandomLock(RandomSource rng, RegistryAccess registries)
 	{
-		if (weightTotal <= 0 || weightedGeneratedLocks.isEmpty())
-			return ItemStack.EMPTY;
-		var entry = weightedGeneratedLocks.ceilingEntry(rng.nextInt(weightTotal) + 1);
-		if (entry == null)
-			return ItemStack.EMPTY;
-		ItemStack stack = new ItemStack(entry.getValue());
-		if (!canEnchant(rng))
-			return stack;
-		return enchantItem(rng, stack, registries);
-	}
-
-	/**
-	 * Randomly enchants a generated lock from the locks:generated enchantment tag, minus any enchantment the
-	 * server config has switched off. 1.21 takes the candidate pool as a HolderSet up front, so a disabled
-	 * enchantment is now filtered out BEFORE the roll instead of being stripped off the finished stack.
-	 */
-	public static ItemStack enchantItem(RandomSource rng, ItemStack stack, RegistryAccess registries)
-	{
-		HolderSet<Enchantment> pool = generatedPool(registries);
-		if (pool == null || pool.size() == 0)
-			return stack;
-		return EnchantmentHelper.enchantItem(rng, stack, 5 + rng.nextInt(30), registries, Optional.of(pool));
-	}
-
-	@Nullable
-	private static HolderSet<Enchantment> generatedPool(RegistryAccess registries)
-	{
-		var tag = registries.registryOrThrow(Registries.ENCHANTMENT).getTag(GENERATED).orElse(null);
-		if (tag == null)
-			return null;
-		List<Holder<Enchantment>> enabled = new ArrayList<>();
-		for (Holder<Enchantment> holder : tag)
-			if (holder.unwrapKey().map(LocksServerConfig::isEnchantmentEnabled).orElse(true))
-				enabled.add(holder);
-		return HolderSet.direct(enabled);
+		return GeneratedLocks.pickAndEnchant(generation.randomPool(), rng, registries);
 	}
 
 	public static void applyConfigStatOverrides()
