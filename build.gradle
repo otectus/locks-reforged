@@ -35,6 +35,46 @@ if (!hasCarryOn && requireCarryOn)
 if (!hasCarryOn)
     logger.lifecycle("Carry On jar not found at ${carryOnJar} — building without Carry On compatibility.")
 
+// Door compatibility (locks_doors.mixins.json) needs NO door mod to compile: every hook targets the mods' classes by
+// name with Minecraft-typed signatures, and each is selected at startup by DoorCompatMixinPlugin from the installed
+// version and the target's actual bytecode. So every adapter always ships in the jar, whatever is installed here.
+//
+// For runtime testing, pinned releases of the door mods can be put on the dev runClient/runServer classpath with
+// -PdoorProfile=<profile>[,<profile>...]. Profiles are mutually independent; macaw115 and macaw112 are the same mod
+// and must not be combined. Nothing here is ever bundled into the built jar.
+ext.doorProfiles = [
+    macaw115   : ['curse.maven:macaws-doors-378646:7618714'],                           // Macaw's Doors 1.1.5 (retracting garages)
+    macaw112   : ['curse.maven:macaws-doors-378646:6146379'],                           // Macaw's Doors 1.1.2 (persistent garages)
+    dramatic   : ['maven.modrinth:dramatic-doors:l7Qcp40H'],                            // Dramatic Doors 1.20.1-3.3.3
+    quark      : ['maven.modrinth:quark:DijQLauD', 'maven.modrinth:zeta:mSER3jBI'],     // Quark 4.0-462 + Zeta 1.0-31
+    doubledoors: ['maven.modrinth:double-doors:PHY77d71', 'maven.modrinth:collective:OEeYIJWY'], // Double Doors 7.4 + Collective 8.71
+    // Doors 1.2.4 + its declared baselines, Core 1.4.2 and Recipes Library 2.0.1. (Core 1.6.1 cannot start in a
+    // development run: Forge's dev-only DistExecutor check rejects its constructor. It is not a Locks problem.)
+    manyideas  : ['maven.modrinth:manyideas-doors:aWmIXCE2', 'maven.modrinth:manyideas-core:w7jynjlA', 'maven.modrinth:recipes-library:OtGXMRkh']
+]
+ext.doorProfile = project.hasProperty('doorProfile') ? project.property('doorProfile').toString().split(',').collect { it.trim() }.findAll { it } : []
+doorProfile.each { name ->
+    if (!doorProfiles.containsKey(name))
+        throw new GradleException("Unknown doorProfile '${name}'. Known: ${doorProfiles.keySet().join(', ')}")
+}
+if (doorProfile.containsAll(['macaw115', 'macaw112']))
+    throw new GradleException("doorProfile: macaw115 and macaw112 are two versions of one mod; pick one.")
+
+// Development-only acceptance harness (/locksdev: fake-player interactions for door compatibility checks on a dedicated
+// server). On the runClient/runServer classpath only; the jar task packages sourceSets.main alone.
+sourceSets {
+    devtest {
+        java.srcDir 'src/devtest/java'
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+configurations {
+    devtestImplementation.extendsFrom implementation
+    devtestCompileOnly.extendsFrom compileOnly
+    devtestRuntimeOnly.extendsFrom runtimeOnly
+}
+
 minecraft {
     mappings channel: project.mapping_channel, version: project.mapping_version
 
@@ -45,6 +85,7 @@ minecraft {
             workingDirectory project.file('run')
 
             arg "-mixin.config=${project.mod_id}.mixins.json"
+            arg "-mixin.config=${project.mod_id}_doors.mixins.json"
             if (project.hasCarryOn) arg "-mixin.config=${project.mod_id}_carryon.mixins.json"
 
             property 'forge.logging.console.level', 'info'
@@ -54,6 +95,7 @@ minecraft {
             mods {
                 "${project.mod_id}" {
                     source sourceSets.main
+                    source sourceSets.devtest
                 }
             }
         }
@@ -62,6 +104,7 @@ minecraft {
             workingDirectory project.file('run')
 
             arg "-mixin.config=${project.mod_id}.mixins.json"
+            arg "-mixin.config=${project.mod_id}_doors.mixins.json"
             if (project.hasCarryOn) arg "-mixin.config=${project.mod_id}_carryon.mixins.json"
 
             property 'forge.logging.console.level', 'info'
@@ -71,6 +114,7 @@ minecraft {
             mods {
                 "${project.mod_id}" {
                     source sourceSets.main
+                    source sourceSets.devtest
                 }
             }
         }
@@ -117,6 +161,18 @@ repositories {
     // to dev mappings, which files(...) cannot do.
     flatDir { dirs 'libs' }
     mavenCentral()
+    // Pinned door-mod releases for -PdoorProfile runtime testing only. Each repository answers only for its own group
+    // (not exclusively: ForgeGradle serves the remapped copies of these artifacts from its own local repository).
+    maven {
+        name = 'Modrinth'
+        url = 'https://api.modrinth.com/maven'
+        content { includeGroup 'maven.modrinth' }
+    }
+    maven {
+        name = 'CurseMaven'
+        url = 'https://cursemaven.com'
+        content { includeGroup 'curse.maven' }
+    }
 }
 
 dependencies {
@@ -139,6 +195,12 @@ dependencies {
         runtimeOnly fg.deobf("blank:carryon-forge-1.20.1:2.1.2.7")
     }
 
+    // Door mods for runtime testing, only when a -PdoorProfile asks for them. runtimeOnly: never compiled against,
+    // never bundled.
+    doorProfile.each { name ->
+        doorProfiles[name].each { coordinate -> runtimeOnly fg.deobf(coordinate) }
+    }
+
     // Unit tests for pure logic (geometry, NBT round-trips, id counter). testImplementation extends
     // implementation, so the deobfuscated Minecraft classpath is available — sufficient for the plain data
     // classes these tests touch (BlockPos, CompoundTag, byte arrays); no FML/Bootstrap launch required.
@@ -153,6 +215,7 @@ test {
 mixin {
     add sourceSets.main, "${project.mod_id}.refmap.json"
     config "${project.mod_id}.mixins.json"
+    config "${project.mod_id}_doors.mixins.json"
     if (project.hasCarryOn)
         config "${project.mod_id}_carryon.mixins.json"
 }
@@ -167,7 +230,7 @@ jar {
             "Implementation-Version"  : project.mod_version,
             "Implementation-Vendor"   : project.mod_authors,
             "Implementation-Timestamp": new Date().format("yyyy-MM-dd'T'HH:mm:ssZ"),
-            "MixinConfigs"            : project.hasCarryOn ? "${project.mod_id}.mixins.json,${project.mod_id}_carryon.mixins.json" : "${project.mod_id}.mixins.json"
+            "MixinConfigs"            : project.hasCarryOn ? "${project.mod_id}.mixins.json,${project.mod_id}_doors.mixins.json,${project.mod_id}_carryon.mixins.json" : "${project.mod_id}.mixins.json,${project.mod_id}_doors.mixins.json"
         ])
     }
 }

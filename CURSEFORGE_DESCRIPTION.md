@@ -104,6 +104,8 @@ A wrong pin always costs at least 1 durability, so no combination of enchantment
 ### Full Protection
 Locked doors cannot be opened by villagers or any other door-opening AI — including modded NPCs that drive a vanilla or subclassed door. Closing a locked door is still allowed; only opening is refused. Re-locking an open door closes it, so a door can never stand open while its lock reports locked.
 
+**Whole doors, any door.** A lock on a door covers the whole door — both halves, every third of a tall door, every panel of a garage door or portcullis, every block of a big door, and its double-door partner — and keeps working while the door opens, closes or (Macaw's garage doors) retracts its panels. Clicks on any part, redstone, AI and other mods' double-door features are all checked. A door is closed and verified before a lock is placed or relocked; if it cannot close, you keep the lock item and are told why.
+
 Locked blocks are also protected from:
 - Redstone activation (an unlocked door reacts to its redstone normally again)
 - Hopper extraction, and mods that cached the container's item handler before it was locked
@@ -114,7 +116,7 @@ Locked blocks are also protected from:
 Locking a chest or barrel closes the screens of anyone who has it open (their cursor item is returned), so a lock always takes effect immediately.
 
 ### Arena Resets & Admin Commands
-Operators, the console, command blocks and datapack functions can manage locks by coordinates with **`/locks`**: relock a lock (keeping its combination or rolling a new one, keys keep working either way), unlock it, query or inspect it, relock everything inside an arena box, and recreate a removed lock with `ensure`. Commands work on loaded chunks only, check everything before changing anything, and return numbers for `execute store` — so an adventure map or dungeon can relock its loot after its own reset with no player present. A reset also ends lock-picking attempts in progress and closes open chest and barrel screens. An example datapack is included in the source repository.
+Operators, the console, command blocks and datapack functions can manage locks by coordinates with **`/locks`**: relock a lock (keeping its combination or rolling a new one, keys keep working either way), unlock it, query or inspect it, relock everything inside an arena box, and recreate a removed lock with `ensure`. Commands work on loaded chunks only, check everything before changing anything, and return numbers for `execute store` — so an adventure map or dungeon can relock its loot after its own reset with no player present. A reset also ends lock-picking attempts in progress and closes open chest and barrel screens. An example datapack is included in the source repository. Read-only **`/locks generation inspect`**, **`stats`** and **`explain-loot`** show what automatic lock generation decided at a block, how often, and how a loot table was valued.
 
 ### Loot-Scaled Lock Generation
 Lock tier is determined by the **value of a chest's or barrel's loot table contents**. Village chests get wood or copper locks, while end city chests get gold or diamond locks.
@@ -124,13 +126,15 @@ Lock tier is determined by the **value of a chest's or barrel's loot table conte
 - **Rarity and enchantment weighting** — an item's rarity tier multiplies its value, and loot-table enchantment functions push an item up a rarity band.
 - **Item value overrides** — configurable per-item base values for materials like diamonds, emeralds, and netherite that are valuable but have common rarity. 15 vanilla items have sensible defaults.
 - **A chest whose loot value falls below the lowest configured threshold gets no lock at all.** Raise the thresholds to reserve the best locks for the best chests and leave ordinary chests unlocked.
+- **Modded loot tables count too.** Entry types are matched on their full namespaced id, and Placebo's stack entries (used by Apotheosis) are priced. Loot that cannot be priced, like Apotheosis's random gems and affix items, is **never treated as worthless**: it follows the `Unknown Loot Table Policy` (by default, a lock from the weighted pool), and a partly priced table never gets a weaker lock than its priced part earns. `Loot Table Value Overrides` and `Loot Entry Type Values` let you set values yourself.
 - Can be switched off in favour of random weighted selection, and a separate **Lock Generation Chance** (default 1.0 — every eligible chest) skips chests outright.
 
 ### World Integration
-- Locked chests spawn naturally in structures with loot-value-scaled tiers
-- Loot barrels in generated structures get locks too (on by default)
+- Locked chests spawn naturally in structures with loot-value-scaled tiers, including modded ones such as Apotheosis towers and rogue spawners
+- Loot barrels and trapped chests in generated structures get locks too (on by default), and so do structure chests that ship pre-filled with items
+- A one-time check of every newly generated chunk catches loot containers placed after the main pass, such as dungeon chests that land in a neighbouring chunk, with one lock per double chest even across chunk borders
 - Optionally, doors in generated structures can be locked (off by default — it can lock players out of village houses). Each door leaf gets one lock covering both halves
-- Generation can be limited by dimension, loot table, structure and a block tag, and only ever affects newly generated chunks
+- Generation can be limited by dimension, loot table, container block, structure and a block tag, and only ever affects newly generated chunks: existing worlds are never rescanned
 - Lock picks, keys and mechanisms are injected into chest loot tables (configurable by pattern, `minecraft:chests/` by default)
 - Villagers of a configurable profession (toolsmith by default) sell lock picks and lock mechanisms — and, as an opt-in, early-game wood/copper/iron locks
 - Wandering traders offer gold and steel picks, steel locks, and rare diamond and netherite locks (enchanted by default; configurable)
@@ -145,7 +149,9 @@ When your pack already has a steel economy, Locks **detects it and steps aside**
 - **Curios** *(optional)* — the Key Ring works from a curio slot without occupying your hand.
 - **Carry On** *(optional)* — locks travel with a block you pick up and carry. Configurable: whether locked blocks may be carried at all, whether carrying one requires authorization, and whether picking up part of a multi-block lock is refused.
 - **Respawning Structures** *(optional)* — respawned structures get their chests, barrels and (if enabled) doors relocked with the world-generation rules; player-placed locks are left alone.
-- **Lootr** *(optional)* — Lootr containers are independent single locks; ordinary double chests in the same pack keep one joined lock.
+- **Apotheosis** *(optional)* — tower, rogue-spawner and boss-dungeon loot chests are locked like any other structure chest, with tiers from their real loot tables; loot still rolls only when a chest is opened.
+- **Lootr** *(optional)* — locking containers that are already Lootr containers when generation finds them is opt-in (`Include Lootr Containers`); they are independent single locks, and ordinary double chests in the same pack keep one joined lock.
+- **Door mods** *(optional)* — **Macaw's Doors** 1.1.2 and 1.1.5 (garage doors, portcullises, Japanese, stable and plain doors), **Dramatic Doors** 1.20.1-3.3.x, **Quark** 4.0 and **Double Doors** 7.x double-door opening, **ManyIdeas Doors** (Core 1.4.2–1.6.x, big doors included) and **Create** 6.0 stationary sliding doors. Contraptions never move a locked door. Untested versions are reported in the server log and new locks on their doors are refused.
 - **C2ME and other async-chunk mods** — chunk lockable data is parsed off-thread safely and handed to the world on the main thread, so async chunk loading does not deadlock or drop locks.
 
 ---
@@ -261,11 +267,12 @@ All settings are customizable via config files. Note that `locks-server.toml` is
 
 **`config/locks-common.toml`** — World generation and item stats
 - **Lock Generation Chance** — Chance (0.0–1.0) that an eligible generated chest receives a lock (default: 1.0, every chest); barrels use it too unless overridden
-- **Generation Targets** — Chest, barrel (default: on) and door (default: off) generation switches, barrel chance and loot-table rule, door chance, structure-only rule, door lock pool, structure allow/deny lists, and dimension and loot-table denylists
+- **Generation Targets** — Chest, trapped chest, barrel (default: on) and door (default: off) generation switches, barrel chance and loot-table rule, door chance, structure-only rule, door lock pool, structure allow/deny lists, a dimension denylist, and a loot-table denylist and allowlist
+- **Generated Containers** — Master switch for generated chest and barrel locks, prefilled structure containers (default: on), modded container adapters (default: on), Lootr containers (default: off), container block allow/deny lists, `Unknown Loot Table Policy` (default: `WEIGHTED_RANDOM_LOCK`) and `Unknown Loot Default Tier`, and `Generation Diagnostics` (default: `OFF`)
 - **Generation Enchant Chance** — How often generated locks are enchanted (default: 40%)
 - **Generated Locks / Generated Lock Chances** — Which lock tiers appear in worldgen and their relative weights (used when loot-scaling is off; also the tier order for `Loot Value Tiers`)
 - **Randomize Loaded Locks** — Whether to randomize lock combinations loaded from structure files (default: false)
-- **Loot-Scaled Locks** — Lock tier based on chest loot value (enabled by default), with `Default Item Value`, rarity multipliers, `Enchantment Value Bonus`, `Item Value Overrides`, and the per-tier `Loot Value Tiers` thresholds (default `[3.0, 6.0, 10.0, 16.0, 24.0, 40.0, 60.0]`)
+- **Loot-Scaled Locks** — Lock tier based on chest loot value (enabled by default), with `Default Item Value`, rarity multipliers, `Enchantment Value Bonus`, `Item Value Overrides`, `Loot Table Value Overrides`, `Loot Entry Type Values`, and the per-tier `Loot Value Tiers` thresholds (default `[3.0, 6.0, 10.0, 16.0, 24.0, 40.0, 60.0]`)
 - **Lock Stats / Lockpick Stats** — Per-tier stat overrides (see above)
 
 **`saves/<world>/serverconfig/locks-server.toml`** — Server-side gameplay rules (generated per-world on first load)
@@ -299,9 +306,9 @@ All settings are customizable via config files. Note that `locks-server.toml` is
 - Forge **47.2.0** or later
 - Java **17**
 
-Optional: **Curios** (5.14.0+), **Carry On** (2.1.0+). Neither is required.
+Optional: **Curios** (5.14.0+), **Carry On** (2.1.0+), and the door mods listed under Mod Compatibility. None is required.
 
-**Multiplayer note:** client and server need the same Locks Reforged network protocol (currently `4`, unchanged since 1.7.5). It is checked at the handshake, and a mismatched connection is refused cleanly rather than misbehaving later. Running the same release on both sides is recommended.
+**Multiplayer note:** client and server need the same Locks Reforged network protocol (currently `5`, since 1.8.1). It is checked at the handshake, and a mismatched connection is refused cleanly rather than misbehaving later. Running the same release on both sides is recommended.
 
 ---
 

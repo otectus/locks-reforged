@@ -18,7 +18,14 @@ import melonslise.locks.common.network.toclient.AddLockablePacket;
 import melonslise.locks.common.network.toclient.AddLockableToChunkPacket;
 import melonslise.locks.common.network.toclient.RemoveLockablePacket;
 import melonslise.locks.common.network.toclient.UpdateLockablePacket;
+import melonslise.locks.common.compat.door.DoorBinding;
+import melonslise.locks.common.compat.door.DoorCompat;
+import melonslise.locks.common.network.toclient.UpdateLockableGeometryPacket;
+import melonslise.locks.common.util.Cuboid6i;
 import melonslise.locks.common.util.Lockable;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import javax.annotation.Nullable;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.core.BlockPos;
@@ -151,7 +158,10 @@ public class LockableHandler implements ILockableHandler
 	@Override
 	public boolean add(Lockable lkb)
 	{
-		if(lkb.bb.volume() > LocksServerConfig.MAX_LOCKABLE_VOLUME.get())
+		// A plain cuboid keeps the manual 'Max Lockable Volume' limit. A recognised door assembly is bounded by its own
+		// member limit instead, since its broad bounds include gaps that are not protected.
+		DoorBinding binding = lkb.binding;
+		if(binding == null ? lkb.bb.volume() > LocksServerConfig.MAX_LOCKABLE_VOLUME.get() : binding.memberCount() > DoorCompat.limits().maxMembers())
 			return false;
 		List<ILockableStorage> sts = lkb.bb.<ILockableStorage>containedChunksTo((x, z) ->
 		{
@@ -161,7 +171,7 @@ public class LockableHandler implements ILockableHandler
 			ILockableStorage st = ch.getCapability(LocksCapabilities.LOCKABLE_STORAGE).orElse(null);
 			if(st == null)
 				return null;
-			return st.get().values().stream().anyMatch(lkb1 -> lkb1.bb.intersects(lkb.bb)) ? null : st;
+			return st.get().values().stream().anyMatch(lkb1 -> lkb1.overlaps(lkb)) ? null : st;
 		}, true);
 		if(sts == null)
 			return false;
@@ -236,6 +246,65 @@ public class LockableHandler implements ILockableHandler
 			return true;
 		LocksNetwork.MAIN.send(LocksPacketDistributors.TRACKING_AREA.with(() -> chs.stream().filter(Objects::nonNull)), new RemoveLockablePacket(id));
 		return true;
+	}
+
+	/**
+	 * Moves a record to new door geometry in one step: its binding, its broad bounds, the chunk indexes holding it, the
+	 * dirty flags of every chunk involved and every tracking client. The record keeps its identity, lock, combination,
+	 * item, owner and observers, so this is never a remove-and-add (which would force-load every covered chunk and drop
+	 * picking sessions). Refused, with nothing changed, when a chunk it must move between is not loaded: a stale copy
+	 * would otherwise stay behind on disk. Server side; the client mirrors it from UpdateLockableGeometryPacket.
+	 */
+	@Override
+	public boolean updateGeometry(Lockable lkb, @Nullable DoorBinding binding)
+	{
+		Cuboid6i oldBB = lkb.bb;
+		Cuboid6i newBB = binding != null ? binding.bounds() : oldBB;
+		LongOpenHashSet oldChunks = chunkKeys(oldBB), newChunks = chunkKeys(newBB);
+		if(!this.world.isClientSide)
+		{
+			for(long key : oldChunks)
+				if(this.world.getChunkSource().getChunkNow(ChunkPos.getX(key), ChunkPos.getZ(key)) == null)
+					return false;
+			for(long key : newChunks)
+				if(this.world.getChunkSource().getChunkNow(ChunkPos.getX(key), ChunkPos.getZ(key)) == null)
+					return false;
+		}
+		lkb.setGeometry(newBB, binding);
+		for(long key : oldChunks)
+			if(!newChunks.contains(key))
+			{
+				LevelChunk ch = this.world.getChunkSource().getChunkNow(ChunkPos.getX(key), ChunkPos.getZ(key));
+				if(ch != null)
+					ch.getCapability(LocksCapabilities.LOCKABLE_STORAGE).ifPresent(st -> st.remove(lkb.id));
+			}
+		for(long key : newChunks)
+		{
+			LevelChunk ch = this.world.getChunkSource().getChunkNow(ChunkPos.getX(key), ChunkPos.getZ(key));
+			if(ch == null)
+				continue;
+			ch.getCapability(LocksCapabilities.LOCKABLE_STORAGE).ifPresent(st -> st.add(lkb));
+			ch.setUnsaved(true);
+		}
+		if(!this.world.isClientSide)
+		{
+			LongOpenHashSet all = new LongOpenHashSet(oldChunks);
+			all.addAll(newChunks);
+			LocksNetwork.MAIN.send(LocksPacketDistributors.TRACKING_AREA.with(() -> all.longStream().mapToObj(k -> this.world.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k))).filter(Objects::nonNull)),
+				new UpdateLockableGeometryPacket(lkb));
+		}
+		return true;
+	}
+
+	private static LongOpenHashSet chunkKeys(Cuboid6i bb)
+	{
+		LongOpenHashSet keys = new LongOpenHashSet();
+		bb.getContainedChunks((x, z) ->
+		{
+			keys.add(ChunkPos.asLong(x, z));
+			return false;
+		});
+		return keys;
 	}
 
 	// Registers a freshly-loaded chunk's storage into the world-global loaded index. MAIN THREAD ONLY

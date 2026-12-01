@@ -23,18 +23,26 @@ Universal lock system for Minecraft. Locks can be dynamically attached to multip
 src/main/java/melonslise/locks/
   ├── client/      — rendering, GUI, key bindings
   ├── common/      — items, blocks, capabilities, network, events, command (/locks), service (lock mutation, target geometry), enchantment (policy), worldgen
-  └── mixin/       — 26 mixins incl. 3 accessors (chunk, level, door, piston, explosion, enchanting, anvil, menus, etc.)
+  │                  (worldgen/locks: generated-container adapters, classifier, loot valuation, new-chunk pass, generation API)
+  │                  (compat/door: door adapters, bindings, guards, lock service; compat/door/plan: pure planners over a CellView)
+  └── mixin/       — 27 core mixins incl. 3 accessors (block-state dispatcher, chunk, level, door, piston, explosion, enchanting, anvil, menus, etc.)
+                     mixin/compat/door: 12 optional door-mod hooks (Macaw's, Dramatic, Double Doors, Quark, ManyIdeas, Create) + DoorCompatMixinPlugin
 src/main/resources/
   ├── META-INF/mods.toml
   ├── META-INF/accesstransformer.cfg  — ATs for Frustum, LevelRenderer, GameRenderer, VillagerTrades, PistonStructureResolver, Explosion, loot tables
-  ├── locks.mixins.json               — 26 entries (25 common + 1 client); the ONLY manifest the build packages
+  ├── locks.mixins.json               — 27 entries (26 common + 1 client), always applied
+  ├── locks_doors.mixins.json         — 12 optional door-mod hooks, each gated by mod version and target bytecode
   └── assets/locks/, data/locks/
+src/devtest/java/ — dev-only /locksdev fake-player harness; on runClient/runServer only, never in the jar
 source-1.16.5/   — archived original source (porting reference)
 ```
 
 ## Key Dependencies
 - **Curios** (5.14.1) — optional, keyring as curio slot (compileOnly API + runtimeOnly)
 - **Carry On** (2.1.2.7) — optional, compiled only when vendored at `libs/`; adds `locks_carryon.mixins.json`
+- **Door mods** (Macaw's Doors 1.1.2/1.1.5, Dramatic Doors 3.3.x, Quark 4.0, Double Doors 7.x, ManyIdeas Core 1.4.2–1.6.x, Create 6.0) —
+  optional, no compile-time dependency (hooks target classes by name with Minecraft-typed signatures). Pinned releases can be put on
+  the dev runtime with `-PdoorProfile=macaw115|macaw112|dramatic|quark|doubledoors|manyideas` (comma-separated)
 
 ## Porting Context
 This mod was ported from 1.16.5 to 1.20.1. Key references:
@@ -45,13 +53,20 @@ This mod was ported from 1.16.5 to 1.20.1. Key references:
 ## Conventions
 - Registration: DeferredRegister on MOD bus
 - Capabilities: AttachCapabilitiesEvent for lock storage on chunks/levels
-- Mixins: `src/main/resources/locks.mixins.json` is the only manifest the build packages — add new mixins there.
-  `locks_carryon.mixins.json` is a second, optional config present only when the Carry On jar is vendored.
+- Mixins: core mixins go in `src/main/resources/locks.mixins.json`. Hooks into optional door mods go in
+  `locks_doors.mixins.json` (always packaged; `DoorCompatMixinPlugin` applies each only for its verified mod version after
+  reading the target's bytecode, and records the outcome in `DoorCompat`). Target a door mod's own methods with
+  `remap = false`; target its overrides of Minecraft methods by both names (`setOpen` and `m_153165_`).
+  `locks_carryon.mixins.json` is a third, optional config present only when the Carry On jar is vendored.
   (1.7.2 deleted two dead root-level copies, `locks.mixins.json` and a stray `curios.mixins.json` that belonged
   to Curios itself; the project root is not a resource root, so neither was ever read.)
 - Access Transformers: used for Frustum, renderers, villager trades, piston internals, explosion level, loot tables
 - Official mappings (SRG names in AT config and mixin targets)
 - Data generation: `./gradlew runData` with src/generated/resources/
 - Tests: `./gradlew test` — plain JUnit 5, no FML/Bootstrap launch, so tests may only touch pure data classes
-  (`BlockPos`, `CompoundTag`, `FriendlyByteBuf`, `Cuboid6i`, `Lock`) and pure policy classes. Anything needing
+  (`BlockPos`, `CompoundTag`, `TagParser`, `FriendlyByteBuf`, `Direction`, `ChestType`, `RandomSource`, Gson, `Cuboid6i`,
+  `Lock`) and pure policy classes; loot-valuation fixtures live in `src/test/resources/fixtures/loot/`. Anything needing
   `ItemStack`, config values, tags, `Level` or `Minecraft` must be manual QA — see KNOWN_ISSUES.md. No GameTest.
+  Door planners take a `CellView` and are tested against hand-built worlds (`compat/door/plan/GarageWorld`); the Macaw's
+  registry inventories are in `src/test/resources/fixtures/doors/`. World-level door checks use the dev-only `/locksdev`
+  harness on `runServer` (see KNOWN_ISSUES.md, Door Compatibility).

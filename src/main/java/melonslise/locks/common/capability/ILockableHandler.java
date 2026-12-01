@@ -28,6 +28,9 @@ public interface ILockableHandler extends INBTSerializable<IntTag>, Observer
 
 	boolean remove(int id);
 
+	/** Moves a record to new door geometry, keeping its identity; see LockableHandler#updateGeometry. */
+	boolean updateGeometry(Lockable lkb, @javax.annotation.Nullable melonslise.locks.common.compat.door.DoorBinding binding);
+
 	void registerChunkStorage(LevelChunk chunk, ILockableStorage storage, boolean sync);
 
 	void unregisterChunkStorage(int chX, int chZ, List<Lockable> present);

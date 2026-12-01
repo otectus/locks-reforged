@@ -38,7 +38,28 @@ public final class LockGenerationPolicy
 		UNAVAILABLE_CHUNK("unavailable_chunk"),
 		OUTSIDE_STRUCTURE("outside_structure"),
 		EXCLUDED_STRUCTURE("excluded_structure"),
-		EMPTY_POOL("empty_pool");
+		EMPTY_POOL("empty_pool"),
+		// Generated containers (the shared classifier, valuation and commit service).
+		/** The position holds no block entity a generation pass would look at. Diagnostics only. */
+		NOT_DISCOVERED("not_discovered"),
+		/** 'Lockable Blocks' / 'Lockable Tags' do not allow locking this block at all. */
+		NOT_LOCKABLE("not_lockable"),
+		/** The block is excluded by 'Generated Container Block Allowlist' or 'Denylist'. */
+		EXCLUDED_BLOCK("excluded_block"),
+		/** The container's loot table is not loaded on this server, so it would open empty. */
+		NO_GENERATED_LOOT("no_generated_loot"),
+		/** The block claims a block entity, but neither a live one nor pending block-entity data exists yet. */
+		BE_NOT_READY("be_not_ready"),
+		/** The loot could not be valued and 'Unknown Loot Table Policy' is SKIP_UNKNOWN. */
+		VALUE_UNKNOWN("value_unknown"),
+		/** The configured or staged lock item is not a registered lock item. */
+		LOCK_TIER_UNAVAILABLE("lock_tier_unavailable"),
+		/** The other half of a double chest is in a chunk that is not loaded yet; the decision waits for it. */
+		NEIGHBOR_NOT_READY("neighbor_not_ready"),
+		/** A waiting candidate could not be recorded on its chunk. */
+		PERSISTENCE_FAILED("persistence_failed"),
+		/** The lock handler refused the new record (an overlap appeared, or a chunk unloaded). */
+		COMMIT_REJECTED("commit_rejected");
 
 		public final String id;
 
@@ -83,17 +104,38 @@ public final class LockGenerationPolicy
 	public static Rejection containerEligibility(Settings s, TargetKind kind, boolean dimensionExcluded, boolean blacklisted,
 		boolean hasLootTable, boolean tableExcluded)
 	{
+		return containerEligibility(s, kind, dimensionExcluded, blacklisted, hasLootTable, tableExcluded, false);
+	}
+
+	/**
+	 * As above, also admitting a container with no loot table when its stored items are trusted generated treasure
+	 * ({@code prefilledTreasure}: 'Include Prefilled Containers' is on, the container holds items, and the pass reads a
+	 * freshly generated chunk). An empty container without a loot table stays unlocked unless it is a barrel and
+	 * 'Barrel Requires Loot Table' is off.
+	 */
+	public static Rejection containerEligibility(Settings s, TargetKind kind, boolean dimensionExcluded, boolean blacklisted,
+		boolean hasLootTable, boolean tableExcluded, boolean prefilledTreasure)
+	{
 		if(!s.enabled(kind))
 			return Rejection.DISABLED_CATEGORY;
 		if(dimensionExcluded)
 			return Rejection.EXCLUDED_DIMENSION;
 		if(blacklisted)
 			return Rejection.BLACKLISTED_BLOCK;
-		if(!hasLootTable && (kind == TargetKind.CHEST || (kind == TargetKind.BARREL && s.barrelRequiresLootTable())))
+		if(!hasLootTable && !prefilledTreasure && (kind == TargetKind.CHEST || (kind == TargetKind.BARREL && s.barrelRequiresLootTable())))
 			return Rejection.NO_LOOT_TABLE;
 		if(hasLootTable && tableExcluded)
 			return Rejection.EXCLUDED_TABLE;
 		return null;
+	}
+
+	/**
+	 * Whether a loot table is kept out of automatic generation: denied, or missing from a non-empty allowlist. The
+	 * denylist always wins over the allowlist.
+	 */
+	public static boolean tableExcluded(boolean denied, boolean allowlistEmpty, boolean allowlisted)
+	{
+		return denied || (!allowlistEmpty && !allowlisted);
 	}
 
 	/**

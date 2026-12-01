@@ -14,6 +14,14 @@ import melonslise.locks.common.capability.ILockableStorage;
 import melonslise.locks.common.capability.ISelection;
 import melonslise.locks.common.compat.CarryOnCompat;
 import melonslise.locks.common.compat.CuriosHelper;
+import melonslise.locks.common.compat.door.DoorAdapter;
+import melonslise.locks.common.compat.door.DoorAdapterRegistry;
+import melonslise.locks.common.compat.door.DoorBindingReconciler;
+import melonslise.locks.common.compat.door.DoorCompat;
+import melonslise.locks.common.compat.door.DoorGuard;
+import melonslise.locks.common.compat.door.DoorLockService;
+import melonslise.locks.common.compat.door.DoorOperationContext;
+import melonslise.locks.common.compat.door.LockStateResult;
 import melonslise.locks.common.enchantment.EnchantmentPolicy;
 import melonslise.locks.common.init.LocksEnchantments;
 import melonslise.locks.common.config.LocksClientConfig;
@@ -43,6 +51,9 @@ import melonslise.locks.common.util.LocksThreadUtil;
 import melonslise.locks.common.util.LocksUtil;
 import melonslise.locks.common.util.PassiveLockPolicy;
 import melonslise.locks.common.util.LootValueCalculator;
+import melonslise.locks.common.worldgen.locks.GeneratedLockCoordinator;
+import melonslise.locks.common.worldgen.locks.GeneratedLockDiagnostics;
+import melonslise.locks.common.worldgen.locks.LootTableModelReloadListener;
 import melonslise.locks.common.util.ShockingHelper;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -144,6 +155,7 @@ public final class LocksForgeEvents
 	public static void addReloadListeners(AddReloadListenerEvent e)
 	{
 		e.addListener(new LockStatsReloadListener());
+		e.addListener(new LootTableModelReloadListener());
 	}
 
 	@SubscribeEvent
@@ -163,7 +175,9 @@ public final class LocksForgeEvents
 			if (level.dimension() == Level.OVERWORLD)
 			{
 				loadComboSalt(level.getServer());
-				LootValueCalculator.precomputeAll(level.getServer());
+				DoorCompat.logStartupSummary();
+				// Loot tables and tags are loaded by now; this records which tables exist and logs how they were read.
+				LootValueCalculator.onServerDataReady(level.getServer());
 			}
 		}
 	}
@@ -189,9 +203,12 @@ public final class LocksForgeEvents
 	@SubscribeEvent
 	public static void onServerStopped(ServerStoppedEvent e)
 	{
-		LootValueCalculator.clearCache();
+		LootValueCalculator.clear();
+		GeneratedLockCoordinator.clear();
+		GeneratedLockDiagnostics.onServerStopped();
 		// Drop the steel snapshot so a stale state never leaks into the next world/server session.
 		NativeSteelPolicy.clear();
+		DoorBindingReconciler.clear();
 	}
 
 	/**
@@ -209,6 +226,10 @@ public final class LocksForgeEvents
 
 		if (e.getUpdateCause() != TagsUpdatedEvent.UpdateCause.SERVER_DATA_LOAD)
 			return;
+
+		// After /reload: new loot tables and tags are in place. During the first load there is no server yet; the
+		// overworld's LevelEvent.Load covers that case.
+		LootValueCalculator.onServerDataReady(ServerLifecycleHooks.getCurrentServer());
 
 		Locks.LOGGER.info("Steel material mode: {}", mode);
 		Locks.LOGGER.info("Foreign ingots: {}", state.foreignIngots());
@@ -360,6 +381,22 @@ public final class LocksForgeEvents
 				return;
 			handler.registerChunkStorage(ch, storage, false);
 		});
+		// Generated containers: a freshly generated chunk is queued for its one-time pass, and any decision that was
+		// waiting for this chunk is replayed. Chunks read back from disk are never scanned.
+		if(level instanceof ServerLevel serverLevel)
+			GeneratedLockCoordinator.onChunkLoad(serverLevel, ch, e.isNewChunk());
+	}
+
+	@SubscribeEvent
+	public static void onServerTick(TickEvent.ServerTickEvent e)
+	{
+		if(e.phase != Phase.END)
+			return;
+		GeneratedLockCoordinator.tick(e.getServer());
+		GeneratedLockDiagnostics.tick();
+		DoorBindingReconciler.tick(e.getServer());
+		// Nothing should ever be left here between ticks; this only guards against a scope abandoned by a crash.
+		DoorOperationContext.clearThread();
 	}
 
 	// Generated locks queued on a chunk that is still being generated live only in memory until that chunk is promoted
@@ -413,7 +450,7 @@ public final class LocksForgeEvents
 	@SubscribeEvent
 	public static void onMobDestroyBlock(LivingDestroyBlockEvent e)
 	{
-		if(!(e.getState().getBlock() instanceof DoorBlock))
+		if(!(e.getState().getBlock() instanceof DoorBlock) && DoorAdapterRegistry.adapterFor(e.getState()) == null)
 			return;
 		Level level = e.getEntity().level();
 		if(level.isClientSide || !LocksServerConfig.PROTECT_LOCKABLES.get())
@@ -428,6 +465,8 @@ public final class LocksForgeEvents
 		if(!(e.getChunk() instanceof LevelChunk ch))
 			return;
 		Level level = ch.getLevel();
+		if(!level.isClientSide)
+			GeneratedLockCoordinator.onChunkUnload(level, ch.getPos());
 		ILockableHandler handler = level.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
 		if(handler == null)
 			return;
@@ -462,10 +501,9 @@ public final class LocksForgeEvents
 		Int2ObjectMap<Lockable> chunkLockables = handler.getInChunk(pos);
 		if(chunkLockables == null)
 			return;
-		List<Lockable> intersect = new ArrayList<>(4);
-		for(Lockable lkb : chunkLockables.values())
-			if(lkb.bb.intersects(pos))
-				intersect.add(lkb);
+		// Binding-aware: the locks protecting this block, plus, for a garage or big door, every lock the click's native
+		// operation would touch, so any panel of a locked door finds the door's lock.
+		List<Lockable> intersect = new ArrayList<>(DoorLockService.locksForInteraction(world, pos, player, e.getItemStack()));
 		// Self-heal a chunk-storage <-> world-index divergence before acting on a lock (server only, and only when
 		// a lockable is actually here). Door-blocking reads the per-chunk storage, but rendering and the pick
 		// minigame read the world index / client mirror. registerChunkStorage is idempotent and sends no packets;
@@ -482,9 +520,7 @@ public final class LocksForgeEvents
 			{
 				handler.registerChunkStorage(lockChunk, st, false);
 				intersect.clear();
-				for(Lockable lkb : chunkLockables.values())
-					if(lkb.bb.intersects(pos))
-						intersect.add(lkb);
+				intersect.addAll(DoorLockService.locksForInteraction(world, pos, player, e.getItemStack()));
 			}
 		}
 		if(intersect.isEmpty())
@@ -567,7 +603,7 @@ public final class LocksForgeEvents
 					for(Lockable l : intersect)
 					{
 						boolean wasLocked = l.lock.isLocked();
-						LocksUtil.setLocked(world, l, !wasLocked, player);
+						toggle(world, l, player);
 						if(wasLocked)
 							LocksUtil.resolveLootTables(world, l, player);
 					}
@@ -582,7 +618,7 @@ public final class LocksForgeEvents
 						if(l.lock.id == id)
 						{
 							boolean wasLocked = l.lock.isLocked();
-							LocksUtil.setLocked(world, l, !wasLocked, player);
+							toggle(world, l, player);
 							if(wasLocked)
 								LocksUtil.resolveLootTables(world, l, player);
 						}
@@ -609,7 +645,7 @@ public final class LocksForgeEvents
 							if(!world.isClientSide)
 							{
 								boolean wasLocked = l.lock.isLocked();
-								LocksUtil.setLocked(world, l, !wasLocked, player);
+								toggle(world, l, player);
 								if(wasLocked)
 									LocksUtil.resolveLootTables(world, l, player);
 							}
@@ -698,7 +734,7 @@ public final class LocksForgeEvents
 									if (!world.isClientSide)
 									{
 										boolean wasLocked = l.lock.isLocked();
-										LocksUtil.setLocked(world, l, !wasLocked, player);
+										toggle(world, l, player);
 										if (wasLocked)
 											LocksUtil.resolveLootTables(world, l, player);
 									}
@@ -781,10 +817,9 @@ public final class LocksForgeEvents
 			{
 				e.setUseBlock(Event.Result.DENY);
 				e.setUseItem(Event.Result.DENY);
-				world.playSound(player, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
+				relockSound(world, pos, player, intersect);
 				if(!world.isClientSide)
-					for(Lockable l : intersect)
-						LocksUtil.setLocked(world, l, true, player);
+					relockAll(world, pos, player, intersect, l -> true);
 				relocked = true;
 			}
 			else if(LocksTagHelper.isKey(stack))
@@ -797,11 +832,9 @@ public final class LocksForgeEvents
 				{
 					e.setUseBlock(Event.Result.DENY);
 					e.setUseItem(Event.Result.DENY);
-					world.playSound(player, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
+					relockSound(world, pos, player, intersect);
 					if(!world.isClientSide)
-						for(Lockable l : intersect)
-							if(l.lock.id == id)
-								LocksUtil.setLocked(world, l, true, player);
+						relockAll(world, pos, player, intersect, l -> l.lock.id == id);
 					relocked = true;
 				}
 			}
@@ -820,19 +853,15 @@ public final class LocksForgeEvents
 					int id = slotId.getAsInt();
 						boolean matched = false;
 						for(Lockable l : intersect)
-						{
 							if(l.lock.id == id)
-							{
 								matched = true;
-								if(!world.isClientSide)
-									LocksUtil.setLocked(world, l, true, player);
-							}
-						}
 						if(matched)
 						{
 							e.setUseBlock(Event.Result.DENY);
 							e.setUseItem(Event.Result.DENY);
-							world.playSound(player, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
+							relockSound(world, pos, player, intersect);
+							if(!world.isClientSide)
+								relockAll(world, pos, player, intersect, l -> l.lock.id == id);
 							relocked = true;
 							break;
 						}
@@ -865,19 +894,15 @@ public final class LocksForgeEvents
 							int id = slotId.getAsInt();
 								boolean matched = false;
 								for(Lockable l : intersect)
-								{
 									if(l.lock.id == id)
-									{
 										matched = true;
-										if(!world.isClientSide)
-											LocksUtil.setLocked(world, l, true, player);
-									}
-								}
 								if(matched)
 								{
 									e.setUseBlock(Event.Result.DENY);
 									e.setUseItem(Event.Result.DENY);
-									world.playSound(player, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
+									relockSound(world, pos, player, intersect);
+									if(!world.isClientSide)
+										relockAll(world, pos, player, intersect, l -> l.lock.id == id);
 									relocked = true;
 									break;
 								}
@@ -912,6 +937,80 @@ public final class LocksForgeEvents
 				{
 					world.addFreshEntity(new ItemEntity(world, pos.getX() + 0.5d, pos.getY() + 0.5d, pos.getZ() + 0.5d, lkb.stack));
 					handler.remove(lkb.id);
+				}
+		}
+	}
+
+	// Toggles one record for a player. Locking closes the door first and, when that fails, leaves the lock open and tells
+	// the player why; unlocking always succeeds.
+	private static void toggle(Level world, Lockable lkb, Player player)
+	{
+		if(lkb.lock.isLocked())
+			LocksUtil.setLocked(world, lkb, false, player);
+		else
+			relock(world, lkb, player);
+	}
+
+	private static boolean relock(Level world, Lockable lkb, Player player)
+	{
+		LockStateResult result = LocksUtil.setLocked(world, lkb, true, player);
+		if(result.succeeded())
+			return true;
+		player.displayClientMessage(Component.translatable(result.messageKey()), true);
+		return false;
+	}
+
+	// The close sound of a relock. A bound door (a garage, a big door) can refuse to close, so it gets no optimistic
+	// sound on the client: the server plays it for everyone once the door is verified closed (relockAll).
+	private static void relockSound(Level world, BlockPos pos, Player player, List<Lockable> intersect)
+	{
+		if(intersect.stream().noneMatch(l -> l.binding != null))
+			world.playSound(player, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
+	}
+
+	private static void relockAll(Level world, BlockPos pos, Player player, List<Lockable> intersect, java.util.function.Predicate<Lockable> which)
+	{
+		boolean anyBound = false, anyRelocked = false;
+		for(Lockable l : intersect)
+			if(which.test(l))
+			{
+				anyBound |= l.binding != null;
+				anyRelocked |= relock(world, l, player);
+			}
+		if(anyBound && anyRelocked)
+			world.playSound(null, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
+	}
+
+	// A garage panel or big-door block placed against a locked bound door would change that door's structure: refused,
+	// with a clear message, until every lock on it is open. Unlocked doors may grow; a later relock by someone allowed to
+	// lock them adopts the new columns.
+	@SubscribeEvent
+	public static void onBlockPlaced(BlockEvent.EntityPlaceEvent e)
+	{
+		// A multi-block placement is never a single new garage panel; and Forge also reports the blocks an item changes
+		// while it is used as a multi-place, which must not be mistaken for someone extending a door.
+		if(e instanceof BlockEvent.EntityMultiPlaceEvent || !(e.getLevel() instanceof Level level) || level.isClientSide)
+			return;
+		net.minecraft.world.level.block.state.BlockState placed = e.getPlacedBlock();
+		DoorAdapter adapter = DoorAdapterRegistry.adapterFor(placed);
+		if(adapter == null || !adapter.usesBinding() || !DoorLockService.anyLockables(level))
+			return;
+		BlockPos pos = e.getPos();
+		// A change to a block that already belongs to a locked door is that door working, not the door being extended.
+		for(Lockable lkb : DoorLockService.locksAt(level, pos))
+			if(lkb.binding != null)
+				return;
+		for(BlockPos n : BlockPos.betweenClosed(pos.offset(-1, -1, -1), pos.offset(1, 1, 1)))
+		{
+			if(n.equals(pos) || !level.hasChunkAt(n) || !level.getBlockState(n).is(placed.getBlock()))
+				continue;
+			for(Lockable lkb : DoorLockService.locksAt(level, n))
+				if(lkb.binding != null && lkb.lock.isLocked())
+				{
+					e.setCanceled(true);
+					if(e.getEntity() instanceof Player player)
+						player.displayClientMessage(Component.translatable(Locks.ID + ".status.door.unlock_first"), true);
+					return;
 				}
 		}
 	}
@@ -956,7 +1055,13 @@ public final class LocksForgeEvents
 	// unlocks through ordinary use they would otherwise never be able to break their own block.
 	public static boolean canBreakLockable(Player player, BlockPos pos)
 	{
-		return !LocksServerConfig.PROTECT_LOCKABLES.get() || player.isCreative() || !LocksUtil.lockedAgainst(player.level(), pos, player);
+		if(!LocksServerConfig.PROTECT_LOCKABLES.get() || player.isCreative())
+			return true;
+		if(LocksUtil.lockedAgainst(player.level(), pos, player))
+			return false;
+		// The block a locked door stands on is part of the door's protection: removing it would destroy the door through
+		// its own survival rule. Only that block counts, never an arbitrary wall beside the door.
+		return !DoorLockService.isProtectedSupport(player.level(), pos, player);
 	}
 
 	@SubscribeEvent
@@ -998,7 +1103,7 @@ public final class LocksForgeEvents
 		if(chunkLockables == null)
 			return null;
 		for(Lockable lkb : chunkLockables.values())
-			if(lkb.lock.isLocked() && lkb.bb.intersects(pos))
+			if(lkb.lock.isLocked() && lkb.covers(pos))
 				return lkb;
 		return null;
 	}

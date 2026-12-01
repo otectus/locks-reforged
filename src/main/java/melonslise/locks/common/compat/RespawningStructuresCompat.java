@@ -22,6 +22,8 @@ import melonslise.locks.common.worldgen.GenerationConfig;
 import melonslise.locks.common.worldgen.GeneratedLocks;
 import melonslise.locks.common.worldgen.LockDoorsFeature;
 import melonslise.locks.common.worldgen.LockGenerationPolicy;
+import melonslise.locks.common.worldgen.locks.GeneratedLockCoordinator;
+import melonslise.locks.common.worldgen.locks.GenerationOrigin;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
@@ -146,7 +148,8 @@ public final class RespawningStructuresCompat
 			handler.registerChunkStorage(chunk, storage, false);
 			for(Lockable lkb : storage.snapshot())
 			{
-				if(!seen.add(lkb.id) || !insidePieces(lkb.bb, pieces) || !allChunksLoaded(level, lkb.bb))
+				// A bound door lock is a player's lock on a whole modded door; a structure respawn never resets it.
+				if(!seen.add(lkb.id) || lkb.binding != null || !insidePieces(lkb.bb, pieces) || !allChunksLoaded(level, lkb.bb))
 					continue;
 				LockTargetResolver.Resolution res = LockTargetResolver.resolve(level, new BlockPos(lkb.bb.x1, lkb.bb.y1, lkb.bb.z1), LockTargetResolver.Mode.STRICT);
 				boolean compatible = res.ok() && res.target().bounds().equals(lkb.bb);
@@ -164,31 +167,13 @@ public final class RespawningStructuresCompat
 		// 2. Reset what stays, through the same path as /locks relock.
 		int reset = LockMutationService.relock(level, reroll, true, null).processed() + LockMutationService.relock(level, keep, false, null).processed();
 
-		// 3. Generate for targets that have no record, with the normal generation rules.
+		// 3. Generate for containers that have no record, through the shared generated-container service: the same
+		// classification, valuation, selection and commit as world generation, with a fresh roll for this respawn.
 		GenerationConfig config = LocksConfig.generation();
 		RandomSource rng = level.getRandom();
 		LockGenerationPolicy.PassDeduplicator dedup = new LockGenerationPolicy.PassDeduplicator();
-		int created = 0;
-		if(config.anyContainers())
-			for(LevelChunk chunk : chunks)
-				for(BlockPos pos : new ArrayList<>(chunk.getBlockEntitiesPos()))
-				{
-					if(!insidePieces(pos, pieces))
-						continue;
-					GeneratedLocks.Attempt attempt = GeneratedLocks.tryContainer(level, level, pos, rng, config, LockTargetResolver.Mode.STRICT,
-						bounds -> hasLock(level, bounds));
-					if(attempt.lockable() == null)
-					{
-						GeneratedLocks.logRejection("respawned container", pos, attempt.rejection());
-						continue;
-					}
-					BlockPos canonical = attempt.target().canonical();
-					if(dedup.first(canonical.getX(), canonical.getY(), canonical.getZ()) && handler.add(attempt.lockable()))
-					{
-						GeneratedLocks.logGenerated(attempt);
-						++created;
-					}
-				}
+		int created = GeneratedLockCoordinator.generateInRegion(level, chunks, pos -> insidePieces(pos, pieces), GenerationOrigin.STRUCTURE_REPLACEMENT, dedup)
+			.created();
 		if(config.settings().doors())
 			created += generateDoors(level, handler, start, chunks, pieces, config, rng, dedup);
 

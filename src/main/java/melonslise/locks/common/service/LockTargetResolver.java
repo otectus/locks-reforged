@@ -7,6 +7,7 @@ import melonslise.locks.common.util.Cuboid6i;
 import melonslise.locks.common.util.Transform;
 import melonslise.locks.common.worldgen.LockGenerationPolicy;
 import melonslise.locks.common.worldgen.LockGenerationPolicy.Rejection;
+import melonslise.locks.common.worldgen.locks.ChestGeometry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
@@ -17,7 +18,6 @@ import net.minecraft.world.level.block.BarrelBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.DoorBlock;
-import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -91,6 +91,15 @@ public final class LockTargetResolver
 	 */
 	public record Target(Kind kind, BlockPos canonical, Cuboid6i bounds, Transform transform) {}
 
+	/**
+	 * A block view that knows, without loading anything, whether a chunk can be read. Strict resolution asks it before
+	 * reading a double chest's far half; a {@code LevelReader} is asked through {@code hasChunkAt} instead.
+	 */
+	public interface ChunkGate
+	{
+		boolean isChunkReady(int chunkX, int chunkZ);
+	}
+
 	public record Resolution(@Nullable Target target, @Nullable Rejection rejection)
 	{
 		static Resolution of(Target target)
@@ -113,12 +122,27 @@ public final class LockTargetResolver
 
 	public static Resolution resolve(BlockGetter access, BlockPos pos, Mode mode)
 	{
+		return resolve(access, pos, mode, true);
+	}
+
+	/**
+	 * Geometry only: like {@link #resolve} but without checking that a barrel holds a loot-container block entity. For
+	 * callers that have already validated the container itself, possibly from pending block-entity data that has no
+	 * block entity object yet (the generated-container classifier).
+	 */
+	public static Resolution resolveGeometry(BlockGetter access, BlockPos pos, Mode mode)
+	{
+		return resolve(access, pos, mode, false);
+	}
+
+	private static Resolution resolve(BlockGetter access, BlockPos pos, Mode mode, boolean requireLootContainer)
+	{
 		BlockState state = access.getBlockState(pos);
 		Block block = state.getBlock();
 		if(block instanceof DoorBlock)
 			return resolveDoor(access, pos, state);
 		if(isBarrel(state))
-			return resolveBarrel(access, pos, state);
+			return resolveBarrel(access, pos, state, requireLootContainer);
 		if(state.hasProperty(ChestBlock.TYPE) && state.hasProperty(ChestBlock.FACING))
 			return resolveChest(access, pos, state, mode);
 		return Resolution.reject(Rejection.UNSUPPORTED_TARGET);
@@ -139,10 +163,9 @@ public final class LockTargetResolver
 		return key != null && "lootr".equals(key.getNamespace());
 	}
 
-	private static Resolution resolveBarrel(BlockGetter access, BlockPos pos, BlockState state)
+	private static Resolution resolveBarrel(BlockGetter access, BlockPos pos, BlockState state, boolean requireLootContainer)
 	{
-		BlockEntity be = access.getBlockEntity(pos);
-		if(!(be instanceof RandomizableContainerBlockEntity))
+		if(requireLootContainer && !(access.getBlockEntity(pos) instanceof RandomizableContainerBlockEntity))
 			return Resolution.reject(Rejection.UNSUPPORTED_TARGET);
 		Direction facing = state.hasProperty(BlockStateProperties.FACING) ? state.getValue(BlockStateProperties.FACING)
 			: state.hasProperty(BlockStateProperties.HORIZONTAL_FACING) ? state.getValue(BlockStateProperties.HORIZONTAL_FACING)
@@ -161,23 +184,29 @@ public final class LockTargetResolver
 			return Resolution.of(new Target(Kind.SINGLE_CHEST, pos.immutable(), new Cuboid6i(pos, pos), tr));
 		if(mode == Mode.GENERATION && !LockGenerationPolicy.ownsChest(false, type == ChestType.LEFT, false))
 			return Resolution.reject(Rejection.NON_CANONICAL_HALF);
-		BlockPos partner = pos.relative(ChestBlock.getConnectedDirection(state));
+		Direction facing = state.getValue(ChestBlock.FACING);
+		BlockPos partner = ChestGeometry.partner(pos, facing, type);
 		// Level#getBlockState loads missing chunks, so a live lookup must prove the partner's chunk is loaded first.
-		if(mode == Mode.STRICT && access instanceof LevelReader reader && !reader.hasChunkAt(partner))
+		if(mode == Mode.STRICT && !isChunkReady(access, partner))
 			return Resolution.reject(Rejection.UNAVAILABLE_CHUNK);
 		boolean verifiable = mode == Mode.STRICT || isDecoratedOrSameChunk(access, pos, partner);
 		if(verifiable && !isMatchingPartner(state, access.getBlockState(partner)))
 			return Resolution.reject(Rejection.UNSUPPORTED_GEOMETRY);
-		BlockPos left = type == ChestType.LEFT ? pos.immutable() : partner.immutable();
-		return Resolution.of(new Target(Kind.DOUBLE_CHEST, left, new Cuboid6i(pos, partner), tr));
+		return Resolution.of(new Target(Kind.DOUBLE_CHEST, ChestGeometry.canonical(pos, facing, type), ChestGeometry.footprint(pos, facing, type), tr));
+	}
+
+	private static boolean isChunkReady(BlockGetter access, BlockPos pos)
+	{
+		if(access instanceof ChunkGate gate)
+			return gate.isChunkReady(SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ()));
+		return !(access instanceof LevelReader reader) || reader.hasChunkAt(pos);
 	}
 
 	private static boolean isMatchingPartner(BlockState state, BlockState partner)
 	{
 		if(!partner.is(state.getBlock()) || !partner.hasProperty(ChestBlock.TYPE) || !partner.hasProperty(ChestBlock.FACING))
 			return false;
-		ChestType type = state.getValue(ChestBlock.TYPE);
-		return partner.getValue(ChestBlock.TYPE) == type.getOpposite() && partner.getValue(ChestBlock.FACING) == state.getValue(ChestBlock.FACING);
+		return ChestGeometry.matches(state.getValue(ChestBlock.TYPE), state.getValue(ChestBlock.FACING), partner.getValue(ChestBlock.TYPE), partner.getValue(ChestBlock.FACING));
 	}
 
 	// A partner in another chunk can only be checked once that chunk's structure pieces have been placed. Before that

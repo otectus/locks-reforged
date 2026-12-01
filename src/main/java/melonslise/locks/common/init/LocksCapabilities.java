@@ -6,6 +6,7 @@ import melonslise.locks.common.capability.ILockableStorage;
 import melonslise.locks.common.capability.ISelection;
 import melonslise.locks.common.capability.LockableHandler;
 import melonslise.locks.common.capability.LockableStorage;
+import melonslise.locks.common.capability.PendingGeneratedLocks;
 import melonslise.locks.common.capability.Selection;
 import melonslise.locks.common.capability.SerializableCapabilityProvider;
 import net.minecraft.world.entity.Entity;
@@ -25,6 +26,9 @@ public final class LocksCapabilities
 
 	public static final Capability<ISelection> SELECTION = CapabilityManager.get(new CapabilityToken<>(){});
 
+	// Server-side generated-lock bookkeeping per chunk: a pending new-chunk pass and decisions waiting for a neighbour.
+	public static final Capability<PendingGeneratedLocks> PENDING_GENERATED_LOCKS = CapabilityManager.get(new CapabilityToken<>(){});
+
 	private LocksCapabilities() {}
 
 	public static void attachToWorld(AttachCapabilitiesEvent<Level> e)
@@ -39,6 +43,12 @@ public final class LocksCapabilities
 		SerializableCapabilityProvider provider = new SerializableCapabilityProvider(LOCKABLE_STORAGE, new LockableStorage(e.getObject()));
 		e.addCapability(LockableStorage.ID, provider);
 		e.addListener(provider::invalidate);
+		if(e.getObject().getLevel() != null && !e.getObject().getLevel().isClientSide)
+		{
+			SerializableCapabilityProvider pending = new SerializableCapabilityProvider(PENDING_GENERATED_LOCKS, new PendingGeneratedLocks());
+			e.addCapability(PendingGeneratedLocks.ID, pending);
+			e.addListener(pending::invalidate);
+		}
 	}
 
 	public static void attachToEntity(AttachCapabilitiesEvent<Entity> e)

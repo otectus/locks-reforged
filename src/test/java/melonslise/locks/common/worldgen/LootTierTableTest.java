@@ -29,6 +29,19 @@ public class LootTierTableTest
 	}
 
 	@Test
+	void aChosenLockIsRaisedToAKnownFloor()
+	{
+		LootTierTable<String> t = LootTierTable.parse("Generated Locks", List.of("wood", "iron", "diamond"), "Loot Value Tiers", List.of(3.0, 10.0, 40.0), ID, new ArrayList<>());
+		LootTierTable.Tier<String> iron = t.tierEntryFor(12.0);
+		assertEquals(10.0, iron.threshold());
+		assertEquals("iron", t.atLeast("wood", iron), "a weaker candidate is raised to the floor");
+		assertEquals("diamond", t.atLeast("diamond", iron), "a stronger one is kept");
+		assertEquals("iron", t.atLeast("custom", iron), "a lock without a tier ranks below every tier");
+		assertEquals("wood", t.atLeast("wood", null), "no floor, no change");
+		assertNull(t.tierEntryFor(1.0));
+	}
+
+	@Test
 	void invalidThresholdsAreDroppedWithDiagnostics()
 	{
 		List<String> diag = new ArrayList<>();

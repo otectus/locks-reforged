@@ -2,9 +2,7 @@ package melonslise.locks.common.worldgen;
 
 import com.mojang.serialization.Codec;
 
-import melonslise.locks.common.config.LocksConfig;
-import melonslise.locks.common.service.LockTargetResolver;
-import net.minecraft.core.BlockPos;
+import melonslise.locks.common.worldgen.locks.GeneratedLockCoordinator;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
@@ -14,6 +12,10 @@ import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConf
  * Locks generated containers — chests and barrels — at the positions {@link ChestPlacement} offers. Registered as
  * {@code locks:lock_chests} and placed at {@code top_layer_modification}, the last decoration step, so every structure
  * piece of the chunk is already in place. The id is kept from the chest-only versions for datapack compatibility.
+ *
+ * <p>This is the early path. Classification, valuation, selection and commit are the shared
+ * {@link GeneratedLockCoordinator} service, which the new-chunk finalizer and structure respawns also use; the
+ * finalizer catches what this pass cannot see, such as containers another mod's feature adds to the chunk afterwards.
  */
 public class LockChestsFeature extends Feature<NoneFeatureConfiguration>
 {
@@ -26,16 +28,6 @@ public class LockChestsFeature extends Feature<NoneFeatureConfiguration>
 	public boolean place(FeaturePlaceContext<NoneFeatureConfiguration> context)
 	{
 		WorldGenLevel world = context.level();
-		BlockPos pos = context.origin();
-		GeneratedLocks.Attempt attempt = GeneratedLocks.tryContainer(world, world.getLevel(), pos, context.random(), LocksConfig.generation(),
-			LockTargetResolver.Mode.GENERATION, bounds -> GeneratedLocks.hasLockDuringGeneration(world, bounds));
-		if (attempt.lockable() == null)
-		{
-			GeneratedLocks.logRejection("container", pos, attempt.rejection());
-			return false;
-		}
-		GeneratedLocks.registerDuringGeneration(world, attempt.lockable());
-		GeneratedLocks.logGenerated(attempt);
-		return true;
+		return GeneratedLockCoordinator.placeFeature(world, context.origin(), context.random());
 	}
 }

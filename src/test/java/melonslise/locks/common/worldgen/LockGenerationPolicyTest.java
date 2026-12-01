@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
@@ -134,6 +136,36 @@ public class LockGenerationPolicyTest
 		assertTrue(LockGenerationPolicy.ownsChest(false, true, false), "left half owns the double chest");
 		assertFalse(LockGenerationPolicy.ownsChest(false, false, false), "right half never rolls it again");
 		assertTrue(LockGenerationPolicy.ownsChest(false, false, true), "a Lootr container is its own target");
+	}
+
+	@Test
+	void prefilledTreasureNeedsNoLootTable()
+	{
+		assertNull(LockGenerationPolicy.containerEligibility(D, TargetKind.CHEST, false, false, false, false, true),
+			"a trusted prefilled chest is eligible without a loot table");
+		assertEquals(Rejection.NO_LOOT_TABLE, LockGenerationPolicy.containerEligibility(D, TargetKind.CHEST, false, false, false, false, false),
+			"an empty or untrusted chest without a loot table is not");
+		assertNull(LockGenerationPolicy.containerEligibility(D, TargetKind.BARREL, false, false, false, false, true));
+		assertEquals(Rejection.DISABLED_CATEGORY, LockGenerationPolicy.containerEligibility(with(false, true, false, -1d, true, true), TargetKind.CHEST, false, false,
+			false, false, true), "a category switch still wins");
+	}
+
+	@Test
+	void lootTableDenyWinsOverAllow()
+	{
+		assertFalse(LockGenerationPolicy.tableExcluded(false, true, false), "empty allowlist: every table is allowed");
+		assertFalse(LockGenerationPolicy.tableExcluded(false, false, true));
+		assertTrue(LockGenerationPolicy.tableExcluded(false, false, false), "not on a non-empty allowlist");
+		assertTrue(LockGenerationPolicy.tableExcluded(true, false, true), "denied even when allowlisted");
+		assertTrue(LockGenerationPolicy.tableExcluded(true, true, false));
+	}
+
+	@Test
+	void rejectionIdsAreUnique()
+	{
+		Set<String> ids = new HashSet<>();
+		for(Rejection r : Rejection.values())
+			assertTrue(ids.add(r.id), "duplicate reason id " + r.id);
 	}
 
 	@Test

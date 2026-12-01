@@ -1,5 +1,45 @@
 # Locks Reforged Changelog
 
+## 1.8.1 — Forge 1.20.1
+
+### Door-aware locking
+
+A lock on a door now protects the whole door, on every path that can open it, and survives the door working normally. This answers the long-standing "locks don't work with Macaw's garage doors" report: a garage door could be any size, only the clicked panel was locked, other panels and redstone still opened it, and Macaw's Doors 1.1.5 retracting its panels made the cleanup drop the lock.
+
+- **One lock covers the whole door.** Easy Lock resolves the complete door from the block you click: both halves of a door, all three thirds of a tall door, every panel and column of a garage door or portcullis, every block of a big door, and a double door's partner leaf when the pair really is one (same block and facing, opposite hinges, same height; adjacent doors facing different ways are no longer paired). A door Locks recognises but cannot resolve safely is refused with a reason; it never falls back to a one-panel lock. Manual selections (`Easy Lock = false`) on a garage or big door must name that door alone; plain doors keep their manual cuboids.
+- **Every opening path is checked**, before the door's own code plays a sound or writes anything: clicks on any part from either side, redstone (including the extra power probes of Macaw's garages), mob AI and other mods calling a door's setter, scheduled ticks, and other mods' double-door features. Each request is planned with the door's own rules, and every lock it would touch is checked: one unlocked or owner-authorized lock never hides another locked one. Closing stays free.
+- **Awareness is unchanged**: the owner opens their own Awareness door without unlocking it; redstone, sensors and mobs never get the owner's rights.
+- **Locks follow moving geometry.** A garage door retracting and regenerating its panels keeps the same lock record, key, combination, item and enchantments. Locks with a door binding are reconciled once per record per tick however many panels moved; the lock drops, exactly once, only when no durable control of the door is left.
+- **Placing and relocking report success honestly.** A lock is placed as one transaction: the door is closed and verified first, and only then is the record created and the item consumed. Relocking closes the door before the lock flips; if the door cannot close (obstructed, partly unloaded, over a limit, unsupported) the lock stays open and the player is told why. `/locks relock` reports such doors as a failure instead of claiming success. Doors with irregular geometry get no optimistic success sound.
+- **Unlocking under sustained power** opens the door through its own redstone logic straight away; no lever toggling needed.
+- **Changing a locked door's structure is refused**: placing a garage or big-door block against a locked door, or switching a ManyIdeas door's redstone-key mode, says "Unlock this door before changing its structure." An unlocked door may grow; relocking it adopts the new columns.
+- **Protection follows the door**: break protection, explosions, pistons, hoppers and redstone suppression use the door's exact blocks, and the block a locked door stands on can no longer be broken out from under it while `Protect Lockables` is on. Zombies cannot break any recognised locked door.
+
+### Supported door mods
+
+Optional at runtime; nothing is bundled. Each hook is applied only to the verified release line and only after checking the target's real method signatures, so an untested version gets a clear log error and refused new locks rather than silent partial protection.
+
+- **Macaw's Doors 1.1.5** (garage doors in four colours, wooden and iron portcullises with retracting panels; Japanese, shoji, sliding-glass and stable doors, whose setter override is now guarded) and **1.1.2** (persistent-panel garage doors with diagonal propagation). Other Macaw's versions are reported unsupported. Garage doors and both portcullises are lockable with the default config, through the optional `#mcwdoors:garage_doors` and `#mcwdoors:portcullis` entries in `locks:lockable`.
+- **Dramatic Doors 1.20.1-3.3.x**: tall and short doors, their Create-style sliding variants, their own double-door helper (checked per target, including its upper-third offset) and the tooth door's scheduled re-toggle.
+- **Quark 4.0**: while a level has locks, double-door requests from clients are validated (same level, loaded, within reach) before anything is read, and the neighbouring leaf's lock is checked.
+- **Double Doors 7.x**: version 7.4 writes coupled door, trapdoor and fence-gate states directly; each write is now checked on its own target, so an unlocked leaf still opens while a locked one stays shut.
+- **ManyIdeas Core 1.4.2 to 1.6.x** (ManyIdeas Doors 1.2.4): big doors are bound by the mod's own origin, dimensions and occupancy mask, with their active pair; small double doors plan both leaves together. Their door tags and big-door ids join `locks:lockable`.
+- **Create 6.0** stationary sliding and folding doors, pair included, train stations and elevators included. **Contraptions never move a locked block, a bound door or a door carrying a lock**: Create's own movement check refuses the block before anything leaves the world, and the lock stays put. Doors moving on contraptions are not supported.
+- **Carry On**: a bound door is never carried, even when only one of its blocks is visible. **Structure templates** capture a bound door only whole, and move its blocks with the template's rotation and mirroring.
+
+### Configuration, commands and data
+
+- New `[Compatibility.Doors]` section in `locks-server.toml`: `Enable Door Compatibility`, per-mod switches (`Enable Macaw's Doors`, `Enable Dramatic Doors`, `Enable ManyIdeas Doors`, `Enable Create Doors`), `Max Door Members` (1024), `Max Door Operation Blocks` (2048), `Max Door Span` (64) and `Log Door Compatibility Diagnostics` (off, rate-limited). These only govern new door locks: existing ones stay enforced whatever they are set to. `Max Lockable Volume` still limits manual selections.
+- New `/locks inspect door <pos>` (permission level 2): adapter, mod version and support, how the door resolves, every lock record touching it and its binding state, and whether redstone would be refused. It never prints combinations, key ids or owners.
+- `/locks ensure` now also locks a recognised modded door whole, with the same close-then-commit transaction.
+- Lock records carry an optional, versioned door binding. Older saves load unchanged, and a binding from a door mod or version this build does not know is kept as it is. A plain lock that predates 1.8.1 on a garage door is kept through panel retraction and adopted into a binding when that is unambiguous. **Network protocol bumped to `5`**: client and server must both run 1.8.1. A world saved by 1.8.1 opened with an older build sees bound door locks as plain locks over their bounding box; keep a backup before downgrading.
+- Fixed: placing a lock on an open door counted the door's closing as blocks placed by the player, so a protection mod cancelling that placement could revert the close after the lock existed.
+
+### Build and validation
+
+- 294 unit tests (53 new) cover the binding codecs and limits, the authorization rule (including an Awareness owner beside a foreign lock, and automation), the retracting and persistent garage planners replayed against hand-built worlds (stepped and diagonal doors, mixed states, the stale write after redstone, void fills, limits, unloaded parts, the 1.1.2-to-1.1.5 upgrade), leaf and pair validation, Dramatic's coupling offset, and dispatch for all 245 blocks of Macaw's Doors 1.1.5 and 1.1.2.
+- Runtime, dev dedicated server with fake-player interactions (the new dev-only `/locksdev` harness): Macaw's 1.1.5 (27 checks plus a restart), 1.1.2 (8), Dramatic Doors with Double Doors 7.4 (12). Production jar on Forge 47.2.0 with every supported door mod installed together (15 command and redstone checks) and with none (4). Scenarios still needing a player client, AI or other setups are listed in `KNOWN_ISSUES.md`.
+
 ## 1.8.0 — Forge 1.20.1
 
 ### Coordinate commands for arenas, datapacks and the console
@@ -26,8 +66,23 @@
 - **Barrels** in newly generated structures receive locks by default (`Generate Barrel Locks = true`), with the same loot-value tiers as chests, their own optional chance override and a loot-table requirement (on by default). Supported: `BarrelBlock` in all six facings, plus the new `#locks:barrel_targets` tag for modded barrels with a loot-container block entity.
 - **Doors** in generated structures can receive locks; **off by default** (`Generate Door Locks = false`), at 10% per leaf with a wood/copper/iron pool when enabled. Each leaf gets one record covering both halves, open or powered doors are closed and unpowered as they are locked, and discovery reads only chunks touched by qualifying structure pieces, using the pieces' real bounding boxes. Allow/deny lists accept ids, `*` prefixes and `#structure_tags`.
 - **New exclusions:** a dimension denylist, a container loot-table denylist and the `#locks:generation_blacklist` block tag. All of these affect future generation only; existing worlds are never rescanned or relocked.
-- Generation is shared by world generation and structure respawns, and every skipped candidate has a debug-logged reason. List parsing is hardened: item ids, lock types, weights, aligned lists, thresholds and weight overflow are validated with one diagnostic per bad value, and a reload that would empty a configured pool keeps the last valid one. Locks still queued on a chunk that is not finished generating are saved with it and restored on load.
+- Generation is shared by world generation and structure respawns, and every skipped candidate has a recorded reason (see `Generation Diagnostics` below). List parsing is hardened: item ids, lock types, weights, aligned lists, thresholds and weight overflow are validated with one diagnostic per bad value, and a reload that would empty a configured pool keeps the last valid one. Locks still queued on a chunk that is not finished generating are saved with it and restored on load.
 - The `locks:lock_chests` feature and `locks:chest` placement ids are unchanged; doors use a new `locks:lock_doors` feature at the same late step.
+
+### Modded structure locks
+
+- **Fixed: Apotheosis and other modded loot tables were valued at zero, so their chests never got a lock.** The loot estimator matched entry types with their namespace stripped and counted every entry it did not recognise as worth nothing, and with loot-scaled tiers (the default) a value of zero means no lock. Placebo's `placebo:stack_entry`, which every Apotheosis chest table uses, is now priced (its own `min`/`max` set the count), and entry types that still have no price, such as `apotheosis:random_gem`, count as *unpriced*, never as empty. With Apotheosis 7.4.8 the five chest tables now value 17.7 to 29.2, so their chests get at least a steel lock, and at least gold for the two partly priced tables.
+- **Unknown loot follows a policy instead of vanishing.** The new `Unknown Loot Table Policy` defaults to `WEIGHTED_RANDOM_LOCK`, a lock from the weighted `Generated Locks` pool; `SKIP_UNKNOWN` and `USE_CONFIGURED_TIER` (with `Unknown Loot Default Tier`) are the alternatives. A partly priced table never gets a weaker lock than the tier its priced part already reaches. Fully understood tables keep the "below the lowest threshold, no lock" rule.
+- **Estimates follow vanilla's draw rules.** Entry types are matched on their full id (a missing namespace means `minecraft`, so `othermod:item` is not a vanilla item entry). Group and sequence children join the weighted draw, alternatives take the first child that applies, number providers without a type are uniform, and random-chance conditions scale their entries. `quality` and `bonus_rolls` scale with luck and do not count, since an unopened chest is valued at a luck of 0. Values are bounded; cycles, missing references and malformed entries are reported, never fatal.
+- **Override lists** in `[Loot-Scaled Locks]`: `Loot Table Value Overrides` (`apotheosis:chests/tome_tower=45.0`) replaces a table's estimate, and `Loot Entry Type Values` (`apotheosis:random_gem=6.0`) prices an entry type. Both reload with the config file.
+- **Loot files are read once per data load**, by a reload listener, into immutable snapshots. Valuation no longer opens resources on world-generation threads (including C2ME's) or while `/reload` swaps the resource manager. With loot scaling on, a container whose loot table is not loaded on the server, so it would open empty, gets no lock.
+- **A one-time pass over every newly generated chunk** catches containers the world-generation feature cannot see: loot chests a feature places into a neighbouring chunk after that chunk's own pass (vanilla dungeons and Apotheosis's do this), and block entities still stored as pending data. In test worlds it locked 3 of 26 generated locks without Apotheosis and 11 of 90 with it. It runs on the server thread after the chunk loads, applies the same rules, and only ever looks at chunks generated now; chunks read back from disk are never scanned. A chunk that unloads before its pass runs resumes it on its next load.
+- **A double chest across a chunk border still gets exactly one lock.** When the far half's chunk is not loaded yet, the decision is saved on the chunk and committed once both are loaded, after checking that the chest is unchanged and still unopened.
+- **Chance and tier are deterministic per container**, from the world seed, dimension and position, so the world-generation feature and the new-chunk pass always reach the same decision and nothing is rerolled. Lock combinations and key credentials still come from server entropy.
+- **New `[Generated Containers]` section** in `locks-common.toml`: `Enable Generated Container Locks` (master switch), `Include Prefilled Containers` (structure chests that ship with items but no loot table; trusted only in freshly generated chunks, tier from the stored items), `Enable Modded Container Adapters`, `Include Lootr Containers` (**off**: Lootr containers are now opt-in), `Generated Container Block Allowlist` / `Denylist`, `Unknown Loot Table Policy`, `Unknown Loot Default Tier` and `Generation Diagnostics` (`OFF` by default, `SUMMARY`, `DEBUG`). Also new: `Generate Trapped Chest Locks` under `[Generation Targets.Chests]`, and `Container Loot Table Allowlist` beside the existing denylist. A generated lock now also needs `Lockable Blocks` / `Lockable Tags` to allow the block and stays within `Max Lockable Volume`.
+- **New read-only commands:** `/locks generation inspect <pos>` (what generation sees at a block and what the new-chunk pass would decide), `/locks generation stats [dimension]` (decision counts by reason since the server started) and `/locks generation explain-loot <loot_table>` (how a table is valued, including entry types without a price).
+- **Integration API** for other mods, as optional soft hooks: `LocksGeneratedContainers.registerPlacedRegion(level, box, reason)` for structures placed into chunks that already exist, and `registerAdapter(...)` for their own container types. Respawning Structures respawns now go through the same service.
+- Existing worlds are unchanged: only chunks generated from now on are affected.
 
 ### Records, doors and compatibility
 
@@ -43,8 +98,46 @@
 
 ### Build and validation
 
-- The release build with `-PrequireCarryOn=true` passes with **180 tests** (96 existing, 84 new), covering region math, result counting, session revisions, rerolls, enchantment enablement and weighting, anvil rules, generation eligibility, list validation and origin serialization.
+- The release build with `-PrequireCarryOn=true` passes with **241 tests** (96 from 1.7.5, 145 new), covering region math, result counting, session revisions, rerolls, enchantment enablement and weighting, anvil rules, generation eligibility, list validation and origin serialization, plus loot valuation against trimmed copies of the five Apotheosis 1.20 chest tables, Placebo stack entries, tier selection for unpriced loot, deterministic rolls, chest geometry and the saved data for decisions that wait on a neighbouring chunk.
+- The generated-container work was also exercised on a development dedicated server, without and with Apotheosis 7.4.8 (Placebo 8.6.3, Apothic Attributes 1.3.7, Patchouli 85): new-chunk locking with the world-generation feature on and switched off, vanilla structures, all five Apotheosis tables, loot left unrolled until a lock is opened, untouched chunks read back from disk, live config reloads, and a restart. Scenarios that still need a player client, Lootr, Respawning Structures or C2ME are listed as not yet run in `KNOWN_ISSUES.md`.
 - A development dedicated server exercised the commands from the console, RCON, a command block, the example datapack and a scheduled function, across dimensions, chunk-border and unloaded-chunk cases, and through a save and restart. It also checked barrel and door generation, redstone on iron doors, hopper access, live config reloads and the loot, librarian and wandering-trader enchantment settings. Scenarios needing a player client, other optional mods or C2ME are listed as not yet run in `KNOWN_ISSUES.md`.
+
+## 1.7.5 — Forge 1.20.1
+
+### Lock combinations no longer follow public lock IDs
+
+- **New combinations are generated independently of the lock's public ID.** Previously, a client could reproduce the pin order from the ID already included in lock synchronization. Clients now receive only the ID, pin count and locked state; their lock objects contain no combination.
+- **Existing ID-derived combinations migrate once when loaded.** A secret salt stored in the overworld's `locks_lockables.dat` supplies the replacement sequence consistently across dimensions and duplicate saved records. The `ComboVersion` marker prevents the migration from running again after saving.
+- Valid saved combinations that differ from the old ID-derived sequence, including previously reshuffled combinations, are preserved. **Keys, key rings, ownership and open/locked state retain their existing associations.** A previously learned ID-derived pin order may change on upgrade.
+- Saved combinations are checked for valid pin ranges, duplicates and supported lengths. Malformed combinations are regenerated, and decoded pin counts are bounded to 1–20. Combination arrays are copied when restored or serialized so another object cannot modify a lock's secret through a shared array.
+- Lock and key credentials now require an integer `Id` tag. A mistyped string, list or compound can no longer silently become credential zero and match other malformed stacks.
+
+### Picking sessions and multiplayer
+
+- Pin requests and replies now include the menu ID and request sequence; replies also carry the server's progress and completion state. Duplicate requests replay the previous result without advancing another pin or applying additional wear, and older requests are ignored.
+- The screen allows one outstanding request at a time and checks the result sequence before animating a pin. A response timeout releases the pending request so missing feedback does not permanently block further input.
+- Sessions now verify the original dimension and the current lock record. Removing or replacing the target, or changing dimension, invalidates the attempt instead of allowing it to modify a stale lock object.
+- **The final correct pin unlocks the lock immediately on the server.** Closing the screen no longer performs the unlock, eliminating the race between completion, menu closure and target removal.
+- All six packet types have explicit client/server directions, and client result handling is isolated from dedicated-server packet loading.
+- **Forge's network protocol changes from `3` to `4`. Update both client and server to 1.7.5.** Older protocol-3 builds cannot connect to this release.
+
+### Crafting, structures and Carry On
+
+- **Copper mechanisms remain craftable without another mod supplying copper nuggets.** When `forge:nuggets/copper` is empty, the recipe uses three springs and four copper ingots. When nuggets are available, the existing three-spring, three-nugget, three-ingot recipe applies.
+- Structure templates copy their lock state and item stacks. Each placement receives an independent combination, while the existing option to preserve or randomize key credentials still applies.
+- Carry On restoration retains lock records rejected by the world handler, together with their original position, instead of deleting them after a failed placement. Only successfully restored records leave the carried block's saved payload.
+- Carry On compatibility now tracks whether the adapter was compiled into the JAR and logs when the installed mod has no adapter available in this build.
+
+### Client fixes
+
+- Fixed idle locks producing a non-finite rotation when their swing duration was zero. Swing progress is now bounded and idle locks remain still.
+- Guarded HUD tooltip rendering when the targeted lock loses its block between render passes.
+- Queued screen and item-model property registration onto the main thread during client setup.
+
+### Build and validation
+
+- Added `-PrequireCarryOn=true` to make release builds fail if `libs/carryon-forge-1.20.1-2.1.2.7.jar` is missing, preventing accidental omission of the optional adapter.
+- The Forge 1.20.1 release build passed with **96 tests**, including combination generation/migration, saved-lock round trips, session policy, Carry On payload retention and swing calculations. The compiled Carry On adapter is included in `build/libs/locks_reforged-1.7.5.jar`; these tests do not establish an in-game Carry On round trip.
 
 ## 1.7.4
 

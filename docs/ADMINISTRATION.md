@@ -1,6 +1,6 @@
 # Locks Reforged: administration guide
 
-Arena resets with `/locks`, enchantment controls, and generated barrel and door locks. Minecraft 1.20.1 and Forge 47.x. These features were added in 1.8.0.
+Arena resets with `/locks`, enchantment controls, and generated chest, barrel and door locks, including the loot containers of modded structures. Minecraft 1.20.1 and Forge 47.x. These features were added in 1.8.0.
 
 - [Lock records and keys](#lock-records-and-keys)
 - [The `/locks` command](#the-locks-command)
@@ -37,6 +37,12 @@ Every subcommand requires permission level 2. That covers operators, the server 
 /locks area preview <from> <to>
 
 /locks ensure <pos> <lock_item>
+
+/locks inspect door <pos>
+
+/locks generation inspect <pos>
+/locks generation stats [dimension]
+/locks generation explain-loot <loot_table>
 ```
 
 Positions are normal block positions: absolute, `~` relative or `^` local, resolved from the command source's position and rotation. The command acts in the source's dimension, so `execute in minecraft:the_nether run locks ...` works on the Nether, and the same coordinates in two dimensions never refer to the same record. No player is needed.
@@ -57,6 +63,7 @@ A point command selects every record whose protected box contains the block, so 
 | `area unlock <from> <to>` | `unlock` for every record wholly inside the region. | Sum of the point results. |
 | `area preview <from> <to>` | Changes nothing. Reports how many records lie wholly inside (locked and unlocked), and lists up to 8 records that cross the boundary and would be left alone. | Records eligible for change. |
 | `ensure <pos> <lock_item>` | See [`ensure`](#ensure-removed-locks-and-arena-design). | Records relocked, or `1` when it created a lock; `0` when nothing was needed. |
+| `generation inspect`, `stats`, `explain-loot` | Read-only diagnostics for automatic lock generation. See [Diagnostics](#diagnostics). | See there. |
 
 **Result versus success.** `execute store result` stores the integer above. `execute store success` stores `1` whenever the command ran without an error, *including* when the result is 0. Errors are malformed arguments, an unloaded chunk, a position outside the world, an exceeded budget, an invalid record, or (for `ensure`) a target it cannot lock. An error stores success `0` and result `0`, and nothing is changed.
 
@@ -119,6 +126,7 @@ An arena reset takes effect even while somebody is using the arena.
 - The lock item is checked every time, even when a lock already exists. It must be a registered lock item, including custom lock types; air, lock picks, other items and malformed ids are refused.
 - If any record covers the block, it is locked again, exactly like `relock keep`, and **the existing lock wins**: its tier, enchantments, key credential and combination are kept.
 - Only when no record covers the block does it create **one plain lock** of that item on a supported target: a single chest, a double chest whose halves match, a barrel, or a door leaf. Either half of a double chest or door may be given. The whole target must be loaded, must not partly overlap another lock, and must be lockable under `Lockable Blocks`, `Lockable Tags` and `Max Lockable Volume`. It does not roll any chance and needs no loot table. A new lock on a door closes it.
+- On a recognised **modded door** (a Macaw's garage door or portcullis, a Dramatic Doors tall door, a ManyIdeas big door, a Create sliding door and the like) it locks the whole door through its adapter instead: the door is closed and verified first, and nothing is created when that fails. Use `/locks inspect door <pos>` to see how a door resolves.
 - **A created lock is a new lock with a new key credential.** No command can recover the identity or combination of a record that was deleted, so keys made for the old lock will not open the new one. The command says so when it creates one.
 
 The existing `Allow Removing Locks` option (on by default) lets players take an *unlocked* lock off with an empty hand while sneaking. A removed lock no longer exists, so `relock` cannot restore it. For arenas, either run `ensure` for each lock position in the reset function, or turn `Allow Removing Locks` off if no lock on the server should ever be removable. Locks Reforged never changes that setting for you.
@@ -170,15 +178,16 @@ Forge reloads a config file when it notices that the file changed on disk. Some 
 
 ## Generated locks: chests, barrels and doors
 
-These switches live in `config/locks-common.toml` under `[Generation Targets]`. On a server, the server's copy decides. They control **automatic generation only**, never manual placement, locks that already exist, or `/locks ensure`. They apply to chunks generated from now on, and to Respawning Structures respawns.
+These switches live in `config/locks-common.toml`, under `[Generation Targets]` and `[Generated Containers]`. On a server, the server's copy decides. They control **automatic generation only**, never manual placement, locks that already exist, or `/locks ensure`. They apply to chunks generated from now on, and to Respawning Structures respawns.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `Chests.Generate Chest Locks` | `true` | Lock eligible generated chests: those with an unresolved loot table. Unchanged behaviour. |
+| `Chests.Generate Chest Locks` | `true` | Lock eligible generated chests: those with an unresolved loot table, and with `Include Prefilled Containers`, generated chests that ship with items. |
+| `Chests.Generate Trapped Chest Locks` | `true` | Also lock trapped chests (the vanilla one, `TrappedChestBlock` subclasses and the `forge:chests/trapped` tag). |
 | `Lock Generation Chance` (top level) | `1.0` | Base chance for eligible containers. Existing key and value kept. |
 | `Barrels.Generate Barrel Locks` | **`true`** | Lock eligible generated barrels. |
 | `Barrels.Barrel Generation Chance` | `-1.0` | `-1` inherits `Lock Generation Chance`; otherwise a chance from 0 to 1. |
-| `Barrels.Barrel Requires Loot Table` | `true` | Like chests, only barrels with an unresolved loot table. `false` also locks other barrels found during generation and respawns, never player-placed ones; they use the random `Generated Locks` pool. |
+| `Barrels.Barrel Requires Loot Table` | `true` | Like chests, only barrels with an unresolved loot table (or trusted stored items). `false` also locks other barrels found during generation and respawns, never player-placed ones; they use the random `Generated Locks` pool. |
 | `Doors.Generate Door Locks` | **`false`** | Lock doors in generated structures. **Off by default.** Turning it on can shut players without lock picks out of village houses and similar buildings. |
 | `Doors.Door Generation Chance` | `0.10` | Per door leaf, rolled once when it is generated. |
 | `Doors.Door Structure Only` | `true` | Only doors inside the pieces of generated structures. `false` also includes doors placed by other generation features. |
@@ -186,16 +195,112 @@ These switches live in `config/locks-common.toml` under `[Generation Targets]`. 
 | `Doors.Door Structure Allowlist` / `Denylist` | empty | Empty allowlist means every structure. Deny entries win. |
 | `Generation Dimension Denylist` | empty | No automatic locks in these dimensions. |
 | `Container Loot Table Denylist` | empty | Chests and barrels with these loot tables never get a generated lock, for example starter or reward chests. |
+| `Container Loot Table Allowlist` | empty | When not empty, only these loot tables qualify. The denylist always wins. |
+| `Generated Containers.Enable Generated Container Locks` | `true` | Master switch for every automatic chest and barrel lock, from every pass. Doors are separate. |
+| `Generated Containers.Include Prefilled Containers` | `true` | Structure containers that hold items but no loot table. See [Prefilled containers](#prefilled-containers). |
+| `Generated Containers.Enable Modded Container Adapters` | `true` | Containers from other mods. See [Which containers qualify](#which-containers-qualify). |
+| `Generated Containers.Include Lootr Containers` | **`false`** | Opt-in for Lootr containers. See [Which containers qualify](#which-containers-qualify). |
+| `Generated Containers.Generated Container Block Allowlist` / `Denylist` | empty | Exact block ids, `*` prefixes or block tags. Empty allowlist means every supported container; deny entries win. |
+| `Generated Containers.Unknown Loot Table Policy` | `WEIGHTED_RANDOM_LOCK` | What loot that cannot be fully valued gets. See [Unknown and partly priced loot](#unknown-and-partly-priced-loot). |
+| `Generated Containers.Unknown Loot Default Tier` | `locks:iron_lock` | The lock `USE_CONFIGURED_TIER` uses. |
+| `Generated Containers.Generation Diagnostics` | `OFF` | `OFF`, `SUMMARY` or `DEBUG` logging. See [Diagnostics](#diagnostics). |
 
-The block tag **`locks:generation_blacklist`** (empty by default) excludes block types from all automatic generation, whatever the category. List entries use explicit, documented matching, never substring guesses: an exact id `namespace:path`, a prefix ending in `*` (`mymod:chests/rewards/*`, `mymod:*`), and for the structure lists a structure tag `#namespace:tag` (`#minecraft:village`). An invalid entry is logged once per load, naming the key and the value.
+The block tag **`locks:generation_blacklist`** (empty by default) excludes block types from all automatic generation, whatever the category. List entries use explicit, documented matching, never substring guesses: an exact id `namespace:path`, a prefix ending in `*` (`mymod:chests/rewards/*`, `mymod:*`), and for the structure and container-block lists a tag `#namespace:tag` (`#minecraft:village`, `#forge:chests`). An invalid entry is logged once per load, naming the key and the value.
 
-**Chests and barrels.** Barrels are `BarrelBlock` blocks and blocks in the tag **`locks:barrel_targets`** (empty by default). Either way the block must hold a loot-container block entity; a tag alone never qualifies a block. A barrel lock protects the barrel's own block, on whichever of its six faces it opens toward, including up and down. The tier comes from the container's own loot table through the existing loot-value estimate. The loot itself is never unpacked or changed, low-value containers still get no lock, and when no estimate is available the random `Generated Locks` pool is used. A joined double chest gets one lock covering both halves, owned by its left half, so the neighbouring chunk never rolls it again. Lootr containers are always single targets. This is decided per block (a block from the `lootr` namespace) and no longer by whether Lootr is installed, so an ordinary double chest in a Lootr pack keeps one joined lock. A Locks lock stays shared world state; Lootr does not make it per-player.
+### Which containers qualify
 
-**Doors.** Each door leaf gets at most one record, covering both halves, so a pair of doors is two separate locks. Discovery runs once per newly generated chunk at the last decoration step. With door generation off it reads nothing; with structure-only eligibility it skips chunks that no qualifying structure piece touches, uses the pieces' actual bounding boxes rather than a structure's overall box, and skips chunk sections whose palette contains no door. Doors of any facing, hinge, open or closed state and power state are supported; an open or powered door is closed and unpowered as it is locked, before anyone can reach it. Vanilla and modded doors built on the vanilla `DoorBlock` work. Multi-block door systems that bypass the vanilla door state need their own compatibility work. A locked door can be picked or opened with its key from either side; the lock model sits on the face toward where the door was placed from. Villagers, redstone and, with `Protect Lockables` on, door-breaking zombies cannot get through it while it is locked.
+A container gets a generated lock only when every one of these holds:
+
+- an **adapter** handles its block. Built in: the vanilla chest, trapped chest and barrel; with `Enable Modded Container Adapters`, modded chests that use the vanilla chest properties and a loot-container block entity (for example wood-variant chests), modded barrels extending the vanilla barrel, blocks listed in **`#locks:barrel_targets`** (empty by default), and adapters other mods register through the [integration API](#for-mod-authors-the-generation-api); with `Include Lootr Containers`, Lootr's chests, trapped chests and barrels. A tag is never enough on its own: the block entity must be a loot container. Machines and other inventories are never locked just because they store items;
+- its category, trapped-chest, dimension, blacklist-tag, block allow/deny and loot-table allow/deny settings let it through;
+- **`Lockable Blocks` and `Lockable Tags`** (server config) allow the block, and its footprint fits **`Max Lockable Volume`**, so generation never creates a lock a player could not have placed. The generation lists never change what players may lock by hand;
+- it has an unresolved loot table, or it is a [prefilled container](#prefilled-containers) in a freshly generated chunk, or it is a barrel and `Barrel Requires Loot Table` is off. An empty decorative container stays unlocked;
+- no lock (and no [waiting decision](#the-new-chunk-pass)) already covers any of its blocks, and its chance roll passes.
+
+A barrel lock protects the barrel's own block, on whichever of its six faces it opens toward, including up and down. A joined double chest gets one lock covering both halves, owned by its left half, so the neighbouring chunk never rolls it again. Lootr containers are always single targets; this is decided per block (a block from the `lootr` namespace), not by whether Lootr is installed, so an ordinary double chest in a Lootr pack keeps one joined lock. Lootr turns vanilla loot chests into its own containers some time after their chunk loads, and a vanilla chest that was locked before it was converted keeps its lock whatever `Include Lootr Containers` says. A Locks lock stays shared world state; Lootr does not make it per-player, and unlocking never rolls anyone's per-player loot.
+
+**Chance and tier are deterministic per container**: they come from the world seed, the dimension and the container's position. Every pass therefore reaches the same decision for the same container, so a second pass never rerolls a chest the first one skipped. A structure respawn or an integration call is a new event and rolls again. Lock combinations and key credentials never come from the seed; they keep their own server-side randomness.
+
+### How loot is valued
+
+The tier comes from the container's own loot table through the loot-value estimate in `[Loot-Scaled Locks]`. The loot itself is never unpacked or changed: a generated lock leaves the container's `LootTable` in place, and the loot rolls normally when the container is opened after unlocking. Low-value containers still get no lock.
+
+The estimate reads the table's JSON file the same way the game draws from it, at a luck of 0:
+
+- entry types are matched on their **full id**. A missing namespace means `minecraft`, so `othermod:item` is not mistaken for a vanilla item entry;
+- vanilla `item`, `tag`, `loot_table`, `empty`, `group`, `sequence` and `alternatives` entries are priced, and so is Placebo's **`placebo:stack_entry`**, used by every Apotheosis chest table: its own `min` and `max` set the count, replacing the stack's count, and enchantments in its NBT count;
+- group and sequence children join the weighted draw; alternatives use the first child that applies; `quality` and `bonus_rolls` scale with luck and do not count; random-chance conditions scale their entries; other conditions are assumed to pass. `set_count`, `limit_count` and the enchanting functions change a stack's value, other functions do not;
+- every other entry type (for example `apotheosis:random_gem` or `minecraft:dynamic`) is **unpriced**. It keeps its weight in the draw, and its share of the draws is reported; it never counts as an empty draw. The same goes for a table that includes itself, or includes a table that is not loaded.
+
+The result is **complete** (everything priced), **partial** (some draws unpriced, so the value is a lower bound) or **unknown** (nothing priced). A table with no pools, zero rolls or only empty entries is complete and worth 0. Global loot modifiers from other mods only apply when loot is rolled, often depending on the player who opens the container, so they are not part of any estimate.
+
+Two lists in `[Loot-Scaled Locks]`, in the same `namespace:id=value` format as `Item Value Overrides`, let you set values yourself. The order of precedence is fixed:
+
+1. **`Loot Table Value Overrides`** replaces the estimate of an exact loot table, including where another table includes it: `apotheosis:chests/tome_tower=45.0`. A value below the lowest tier threshold means no lock.
+2. The built-in prices above, and **`Loot Entry Type Values`**, the value of one draw of an entry type that has no built-in price: `apotheosis:random_gem=6.0`, `apotheosis:random_affix_item=8.0`. It cannot replace a built-in price.
+3. Everything else is unpriced and follows `Unknown Loot Table Policy`.
+
+Loot tables are read once per data load (server start and every `/reload`) into an immutable snapshot, and estimates are cached per table, so a decision is a lookup and never opens a file on a world-generation thread. Changes to the override lists and the value formula apply as soon as the config file reloads.
+
+`Loot Table Injection Patterns` in the server config is unrelated: it only decides which loot tables receive lock picks and keys as extra loot. Adding a modded namespace there never makes that mod's containers receive locks.
+
+### Unknown and partly priced loot
+
+| Loot | `WEIGHTED_RANDOM_LOCK` (default) | `USE_CONFIGURED_TIER` | `SKIP_UNKNOWN` |
+| --- | --- | --- | --- |
+| Complete, value reaches a tier | The highest tier it reaches | same | same |
+| Complete, below the lowest threshold (including a known 0) | No lock | No lock | No lock |
+| Partial | A lock from the weighted `Generated Locks` pool, raised to the tier the priced part reaches if the draw is lower | `Unknown Loot Default Tier`, raised the same way | The tier the priced part reaches, or no lock if it reaches none |
+| Unknown | A lock from the weighted pool | `Unknown Loot Default Tier` | No lock |
+| Loot table not loaded on this server | No lock while loot scaling is on: the container would open empty | same | same |
+
+So unpriced entries can never suppress a lock that the priced part of a table justifies, nor pull it below that tier. `Lock Generation Chance` applies first, as for every container, and with `Enable Loot-Scaled Locks = false` every eligible container uses the weighted pool as before. If `Unknown Loot Default Tier` is not a registered lock item, `USE_CONFIGURED_TIER` falls back to the priced part's tier, or gives no lock (`lock_tier_unavailable`).
+
+### Prefilled containers
+
+Some structures ship chests that already hold their items and have no loot table. With `Include Prefilled Containers` (on by default) those are locked too, valued from the items they hold, so a chest of junk still gets no lock. Stored items are only trusted where nobody can have touched them: in a chunk that is still generating, or by a new-chunk check that runs within a second of the chunk becoming complete. Respawned structures, integration calls and older chunks may hold players' containers, so their stored items never qualify. Lootr containers' shared inventories never qualify either.
+
+### The new-chunk pass
+
+The world-generation feature (`locks:lock_chests`, at the last decoration step) handles most containers while a chunk generates. It cannot see everything: a feature in one chunk may place a loot chest in a neighbouring chunk whose own pass has already run (vanilla dungeons and Apotheosis's do this near chunk borders), and a chunk saved part-way through generation keeps its containers as pending data. So every chunk also gets **one check when it first becomes complete**:
+
+- it runs on the server thread at the end of the tick the chunk loads in, after other mods' load handlers and after the chunk's own locks are in place. It spends at most a few milliseconds per tick, so when many chunks load at once the rest wait for the next ticks;
+- it reads the chunk's block-entity positions once, including block entities still stored as pending data, and applies exactly the same rules. Containers the feature already decided on get the same decision again, so they are never locked twice or rerolled;
+- **only chunks generated now are checked.** A chunk read back from disk is never scanned, so chests players placed or opened in existing chunks, and every chunk of a world created before this version, are left alone. The one exception: if a new chunk unloads before its check runs, the pending check is saved with it and runs on its next load;
+- a double chest whose far half is in a chunk that is not loaded yet is decided from its owning half, and the decision is saved on that chunk. It is committed once both chunks are loaded, after checking that the chest is still there, still the same shape and still unopened; otherwise it is dropped. Nothing waits on chunks being loaded on its behalf, and nothing is loaded or generated.
+
+Containers that other mods place into chunks that already finished generating, after the fact, are not seen by either pass unless the mod reports them through the [generation API](#for-mod-authors-the-generation-api) or is Respawning Structures. Structures placed with `/place`, structure blocks or templates in existing chunks are never locked automatically: a player loading a template is not world generation. (A template's own saved locks still come with it, as before.)
+
+### Diagnostics
+
+| Command | What it shows |
+| --- | --- |
+| `/locks generation inspect <pos>` | The block and its block entity (live or pending), any lock records already covering it, the chunk's check state, the container's adapter, footprint and loot table, the loot estimate, and what the new-chunk pass would decide there, with its reason. A dry run on a loaded block. Returns 1 for a container, 0 otherwise. |
+| `/locks generation stats [dimension]` | Decision counts since the server started, per dimension: containers found, eligible, locked (per pass), waiting for a neighbouring chunk, already locked, and every other outcome by reason. Returns the number locked. |
+| `/locks generation explain-loot <loot_table>` | A table's value, completeness, unpriced share and entry types, references that are not loaded, conditions and functions read as neutral, and what an eligible container with that table gets under the current settings. Returns the value rounded down. |
+
+All three are read-only and permission level 2 like the rest of `/locks`: they never load a chunk, unpack loot, reveal a combination or key credential, or change a setting.
+
+`Generation Diagnostics` controls logging. `OFF` (the default) writes nothing per chunk or container; the counters behind `stats` are kept either way. `SUMMARY` logs one line per dimension every five minutes while generation is happening, and one when the server stops. `DEBUG` also logs every container decision with its pass, position, block, loot table, value and reason; use it while investigating a structure, then switch it back.
+
+Reasons a container stays unlocked: `not_discovered`, `unsupported_target`, `disabled_category`, `excluded_dimension`, `blacklisted_block`, `excluded_block`, `not_lockable`, `unsupported_geometry`, `non_canonical_half`, `neighbor_not_ready`, `be_not_ready`, `no_loot_table`, `excluded_table`, `no_generated_loot`, `existing_lock`, `chance_failed`, `below_value_threshold`, `value_unknown`, `lock_tier_unavailable`, `empty_pool`, `persistence_failed` and `commit_rejected`. `staged` counts decisions waiting for a neighbouring chunk, and `replayed_<outcome>` how they were completed.
+
+### Doors
+
+Each door leaf gets at most one record, covering both halves, so a pair of doors is two separate locks. Discovery runs once per newly generated chunk at the last decoration step. With door generation off it reads nothing; with structure-only eligibility it skips chunks that no qualifying structure piece touches, uses the pieces' actual bounding boxes rather than a structure's overall box, and skips chunk sections whose palette contains no door. Doors of any facing, hinge, open or closed state and power state are supported; an open or powered door is closed and unpowered as it is locked, before anyone can reach it. Vanilla and modded doors built on the vanilla `DoorBlock` work. Multi-block door systems that bypass the vanilla door state need their own compatibility work. A locked door can be picked or opened with its key from either side; the lock model sits on the face toward where the door was placed from. Villagers, redstone and, with `Protect Lockables` on, door-breaking zombies cannot get through it while it is locked.
 
 Generated locks are created on world-generation threads (including under C2ME) from an immutable copy of the settings. Locks queued on a chunk that is still generating are saved with that chunk, so a server stop does not lose a lock that was already rolled, and they join the live world on the server thread.
 
-**Respawning Structures.** When that mod respawns a structure, Locks Reforged applies the same rules to the structure's piece boxes. A generated or template lock on a target that is still the same target is relocked with a fresh combination (same record, same key). If its target was replaced, only that record is removed, without dropping an item, and the new target generates normally. A pre-1.8 lock of unknown origin on an unchanged target is only relocked, never removed. Player and command locks, and locks reaching outside the regenerated footprint, are left alone, and repeated respawns never stack locks.
+### Respawning Structures
+
+When that mod respawns a structure, Locks Reforged applies the same rules to the structure's piece boxes. A generated or template lock on a target that is still the same target is relocked with a fresh combination (same record, same key). If its target was replaced, only that record is removed, without dropping an item, and the new target generates normally, through the same container service as world generation, with a fresh roll. A pre-1.8 lock of unknown origin on an unchanged target is only relocked, never removed. Player and command locks, and locks reaching outside the regenerated footprint, are left alone, and repeated respawns never stack locks.
+
+### For mod authors: the generation API
+
+Two optional entry points in `melonslise.locks.common.worldgen.locks.LocksGeneratedContainers`. Guard calls with `ModList.get().isLoaded("locks")`; Locks Reforged never depends on the caller.
+
+- **`registerPlacedRegion(ServerLevel level, BoundingBox box, String reason)`**: call it on the server thread after your mod has placed a structure into chunks that already finished generating, once its blocks and block-entity data are in place. The loot containers inside the box get locks under the normal rules. Only containers with an unresolved loot table qualify (stored items are never trusted in existing chunks), only loaded chunks are read, and a region may cover at most 1,024 chunk columns. A container that already has a lock never gets a second one, and repeated calls in the same tick reach the same decisions. A call from another thread is scheduled onto the server thread. It returns how many locks were created, are waiting for a neighbouring chunk, or were skipped.
+- **`registerAdapter(GeneratedContainerAdapter adapter)`**: teach generation one of your container types. Register during mod setup. An adapter says which blocks it claims, their category, whether stored items can count as treasure, how to read the loot table from the live block entity or its pending NBT (without ever unpacking it), and optionally the footprint. Registered adapters are asked after the vanilla and Lootr ones, before the generic modded ones, and `Enable Modded Container Adapters` governs the blocks they report as modded.
 
 ## Configuration reference
 
@@ -209,9 +314,14 @@ Generated locks are created on world-generation threads (including under C2ME) f
 | `wandering_trader_locks.Lock Enchant Chance` | server | `1.0` | new trader lock offers | Unenchanted offers use the base price. |
 | `Generation Enchant Chance` | common, top level | `0.4` | generated locks | Existing key, existing file. |
 | `Max Region Volume`, `Max Region Chunks`, `Max Affected Records` | server, `[Commands]` | 1,048,576 / 64 / 1,024 | `/locks` | Hard maximums 16,777,216 / 1,024 / 16,384. |
-| `Generate Chest Locks` ... `Door Structure Denylist` | common, `[Generation Targets]` | see [above](#generated-locks-chests-barrels-and-doors) | future generation and respawns | Never manual placement or `ensure`. |
+| `Generate Chest Locks` ... `Door Structure Denylist` | common, `[Generation Targets]` | see [above](#generated-locks-chests-barrels-and-doors) | future generation and respawns | Never manual placement or `ensure`. Includes `Generate Trapped Chest Locks` and `Container Loot Table Allowlist`. |
+| `Enable Generated Container Locks` ... `Generation Diagnostics` | common, `[Generated Containers]` | see [above](#generated-locks-chests-barrels-and-doors) | future generation, respawns and the API | `Include Lootr Containers` is off; `Unknown Loot Table Policy` is `WEIGHTED_RANDOM_LOCK`. |
+| `Loot Table Value Overrides`, `Loot Entry Type Values` | common, `[Loot-Scaled Locks]` | empty | loot valuation | `namespace:id=value`; see [How loot is valued](#how-loot-is-valued). |
 | `locks:generation_blacklist` | block tag (datapack) | empty | automatic generation | `/reload` applies tag changes. |
 | `locks:barrel_targets` | block tag (datapack) | empty | barrel targets | The block entity must also be a loot container. |
+| `Enable Door Compatibility`, `Enable Macaw's Doors` ... `Enable Create Doors` | server, `[Compatibility.Doors]` | `true` | new door locks only | Existing door locks stay enforced either way. |
+| `Max Door Members`, `Max Door Operation Blocks`, `Max Door Span` | server, `[Compatibility.Doors]` | 1,024 / 2,048 / 64 | door resolution and operations | Hard maximums 4,096 / 8,192 / 256. Manual selections keep `Max Lockable Volume`. |
+| `Log Door Compatibility Diagnostics` | server, `[Compatibility.Doors]` | `false` | logging | Rate-limited, one line per reason every 30 seconds. |
 
 Server config changes reload while the server runs ([see above](#reloading)). Common config changes affect generation from the next generated chunk. Tag changes apply after `/reload`.
 
@@ -219,11 +329,22 @@ Server config changes reload while the server runs ([see above](#reloading)). Co
 
 - Existing config keys, values, registry ids, the `locks:lock_chests` feature, the `locks:chest` placement and saved locks all keep working. New keys are added with their defaults on first start.
 - **Barrels are locked by default from now on**, for newly generated chunks only. **Doors stay unlocked** unless you enable them.
+- **Modded loot is valued properly now.** Chests whose modded loot tables used to count as worthless, such as Apotheosis's, now get locks in newly generated chunks; loot that cannot be priced follows `Unknown Loot Table Policy`. Tables that were already priced before are valued as before, except that `bonus_rolls` no longer counts (it scales with luck, like `quality`, which never counted), a number range without a `type` is read as the uniform range it is, and group and sequence children are drawn from like other entries instead of being added up.
+- **Newly generated chunks get a one-time check** that also locks loot containers the world-generation feature missed. Existing chunks are never checked.
+- **Lootr containers are opt-in** (`Include Lootr Containers = false`). Earlier versions locked Lootr containers that generation found; vanilla chests locked before Lootr converts them keep their locks either way.
+- **Generated locks now honour `Lockable Blocks`, `Lockable Tags` and `Max Lockable Volume`** from the server config, like manual locks. At the defaults this changes nothing.
+- With a chance below 1.0, which containers pass is now decided per container from the world seed, so a given seed locks different containers than before.
 - Nothing is rescanned or relocked when you install the update or change a setting. Already explored areas keep exactly the locks they had.
 - Saved locks gain no origin until something creates a new record; old records show `legacy_unknown`.
 - Enchantment frequency defaults reproduce the previous behaviour. Effect strength is untouched.
 - Network protocol stays `4`: no packet changed. A 1.7.5 client can still join a 1.8.0 server, but updating both is recommended.
 - Saves written by 1.8.0 add only optional tags, which 1.7.5 ignores. Going back to 1.7.5 is not a tested or supported path.
+
+## Inspecting doors
+
+`/locks inspect door <pos>` explains a door without changing anything: which adapter claims the block, the door mod's installed version and whether Locks supports it, whether new locks are allowed on it, the door limits, how the door resolves (members, durable controls, anchor, bounds), every lock record touching it (plain or bound, locked or not, binding revision) and whether redstone or another automatic request would be refused right now. It never prints a combination, a key id or an owner. A door whose mod version is not supported is also named in the server log at startup.
+
+The door settings are in `[Compatibility.Doors]` of `locks-server.toml`. They only govern new door locks: lowering a limit or switching a mod off never unlocks or drops an existing lock. Set `Log Door Compatibility Diagnostics` to see, rate-limited, why a door request was refused.
 
 ## Limits and compatibility boundaries
 
@@ -233,3 +354,6 @@ Server config changes reload while the server runs ([see above](#reloading)). Co
 - A mod that cached the resolved item-handler object itself, rather than Forge's capability optional, is outside what revoking can reach.
 - Mods that replace blocks directly, or break them through means other than the vanilla door-breaking AI, are not covered by the zombie door guard.
 - Respawning Structures support follows that mod's `forge1.20.1` callback API (`StructureRespawnEvents.AFTER_RESPAWN_EVENT`, version 4.4). If its API changes, the integration logs a warning and stays off.
+- Automatic generation only covers chunks generated from now on. There is no retrofit of existing worlds: an already generated chest may have been opened, refilled, moved or deliberately left unlocked. Use `/locks ensure` for specific containers.
+- Containers that a mod places into chunks that already finished generating are only locked if that mod calls the [generation API](#for-mod-authors-the-generation-api). Chest minecarts, chest boats and other entity inventories are not lockable.
+- Loot estimates do not include global loot modifiers, which apply only when loot is rolled. Entry types without a price (for example Apotheosis's random gems and affix items) follow `Unknown Loot Table Policy` unless you give them a value.

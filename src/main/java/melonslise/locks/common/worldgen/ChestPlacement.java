@@ -7,6 +7,7 @@ import com.mojang.serialization.Codec;
 import melonslise.locks.common.config.LocksConfig;
 import melonslise.locks.common.init.LocksPlacements;
 import melonslise.locks.common.service.LockTargetResolver;
+import melonslise.locks.common.worldgen.locks.ContainerAdapters;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.WorldGenLevel;
@@ -19,12 +20,14 @@ import net.minecraft.world.level.levelgen.placement.PlacementModifierType;
 
 /**
  * Candidate discovery for generated container locks (registered as {@code locks:chest} — the id predates barrels and
- * is kept so existing datapacks keep working). Yields the position of every block entity in the chunk that could be
- * a chest or barrel target; {@link LockChestsFeature} then applies the full generation policy to each one.
+ * is kept so existing datapacks keep working). Yields the position of every block entity in the chunk whose block a
+ * generated-container adapter claims, including pending block-entity data the chunk has not turned into a block entity
+ * yet; {@link LockChestsFeature} then applies the shared classification and generation policy to each one, which
+ * records exactly why any of them stays unlocked.
  *
  * <p>Only the owning half of a joined double chest is offered, so the chunk holding the other half never rolls the
- * same chest again. With chest and barrel generation both off, or in an excluded dimension, the block-entity scan is
- * skipped entirely.
+ * same chest again. With container generation off, or in an excluded dimension, the block-entity scan is skipped
+ * entirely.
  */
 public class ChestPlacement extends PlacementModifier
 {
@@ -45,16 +48,17 @@ public class ChestPlacement extends PlacementModifier
 		// Most chunks have no block entities — skip building the filter stream entirely.
 		if (allBEPos.isEmpty())
 			return Stream.empty();
-		return allBEPos.stream().filter(tePos -> isCandidate(config, level.getBlockState(tePos)));
+		return allBEPos.stream().filter(tePos -> isCandidate(level.getBlockState(tePos)));
 	}
 
-	private static boolean isCandidate(GenerationConfig config, BlockState state)
+	private static boolean isCandidate(BlockState state)
 	{
-		if (state.hasProperty(ChestBlock.TYPE))
-			return config.settings().chests()
-				&& LockGenerationPolicy.ownsChest(state.getValue(ChestBlock.TYPE) == ChestType.SINGLE, state.getValue(ChestBlock.TYPE) == ChestType.LEFT,
-					LockTargetResolver.isLootrTarget(state));
-		return config.settings().barrels() && LockTargetResolver.isBarrel(state);
+		if (ContainerAdapters.find(state) == null)
+			return false;
+		if (state.hasProperty(ChestBlock.TYPE) && state.hasProperty(ChestBlock.FACING))
+			return LockGenerationPolicy.ownsChest(state.getValue(ChestBlock.TYPE) == ChestType.SINGLE, state.getValue(ChestBlock.TYPE) == ChestType.LEFT,
+				LockTargetResolver.isLootrTarget(state));
+		return true;
 	}
 
 	@Override

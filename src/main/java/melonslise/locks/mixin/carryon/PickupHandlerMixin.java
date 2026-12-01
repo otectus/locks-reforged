@@ -41,6 +41,13 @@ public class PickupHandlerMixin
 		boolean anyLocked = false;
 		for (Lockable lkb : lockables)
 		{
+			// A bound door (a garage door, a big door) is never carried, not even when only one of its controls is
+			// visible: its lock belongs to the whole door, and a single block cannot take that binding along.
+			if (lkb.binding != null)
+			{
+				cir.setReturnValue(false);
+				return;
+			}
 			// A lock spanning more than the single carried block (e.g. a double chest) cannot be moved
 			// safely by carrying one block — deny rather than corrupt it.
 			if (CarryOnCompat.denyPartialMultiBlock() && lkb.bb.volume() > 1)

@@ -32,10 +32,36 @@ public final class LootTierTable<T>
 	/** The tier for an estimated loot value, or null when the value is below every threshold (or not a number). */
 	public T tierFor(double lootValue)
 	{
+		Tier<T> tier = this.tierEntryFor(lootValue);
+		return tier == null ? null : tier.value();
+	}
+
+	/** One tier and the minimum loot value that reaches it. */
+	public record Tier<T>(double threshold, T value) {}
+
+	/** Like {@link #tierFor}, also giving the threshold that was reached. */
+	public Tier<T> tierEntryFor(double lootValue)
+	{
 		if(Double.isNaN(lootValue))
 			return null;
 		var entry = this.tiers.floorEntry(lootValue);
-		return entry == null ? null : entry.getValue();
+		return entry == null ? null : new Tier<>(entry.getKey(), entry.getValue());
+	}
+
+	/**
+	 * {@code candidate}, raised to {@code floor} when it ranks below it: so a lock chosen some other way is never weaker
+	 * than a tier the loot is already known to reach. A candidate that has no threshold of its own ranks below every
+	 * tier. With no floor the candidate is returned unchanged.
+	 */
+	public T atLeast(T candidate, Tier<T> floor)
+	{
+		if(floor == null)
+			return candidate;
+		double rank = Double.NaN;
+		for(var entry : this.tiers.entrySet())
+			if(entry.getValue().equals(candidate))
+				rank = entry.getKey();
+		return Double.isNaN(rank) || rank < floor.threshold() ? floor.value() : candidate;
 	}
 
 	public static <T> LootTierTable<T> parse(String idKey, List<? extends String> ids, String tierKey, List<? extends Number> thresholds,

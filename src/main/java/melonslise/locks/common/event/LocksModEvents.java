@@ -4,6 +4,7 @@ import melonslise.locks.Locks;
 import melonslise.locks.common.capability.ILockableHandler;
 import melonslise.locks.common.capability.ILockableStorage;
 import melonslise.locks.common.capability.ISelection;
+import melonslise.locks.common.capability.PendingGeneratedLocks;
 import melonslise.locks.common.compat.CarryOnCompat;
 import melonslise.locks.common.compat.CuriosHelper;
 import melonslise.locks.common.compat.RespawningStructuresCompat;
@@ -35,6 +36,7 @@ public final class LocksModEvents
 		e.enqueueWork(CuriosHelper::init);
 		e.enqueueWork(RespawningStructuresCompat::init);
 		e.enqueueWork(CarryOnCompat::init);
+		e.enqueueWork(melonslise.locks.common.compat.door.CreateMovementCompat::register);
 	}
 
 	@SubscribeEvent
@@ -43,6 +45,7 @@ public final class LocksModEvents
 		event.register(ILockableHandler.class);
 		event.register(ILockableStorage.class);
 		event.register(ISelection.class);
+		event.register(PendingGeneratedLocks.class);
 	}
 
 	// Fires for Loading, Reloading (file edits, and the copy a client receives from the server it joins) and Unloading.

@@ -14,6 +14,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import melonslise.locks.Locks;
 import melonslise.locks.common.capability.ILockableHandler;
+import melonslise.locks.common.compat.door.DoorBinding;
+import melonslise.locks.common.compat.door.DoorTemplates;
 import melonslise.locks.common.config.LocksConfig;
 import melonslise.locks.common.init.LocksCapabilities;
 import melonslise.locks.common.util.Cuboid6i;
@@ -65,6 +67,17 @@ public class StructureTemplateMixin
 			{
 				if(!lkb.bb.intersects(bb))
 					continue;
+				DoorBinding binding = lkb.binding;
+				if(binding != null)
+				{
+					// A bound door travels only whole: a template holding part of one exports no lock for it, so a
+					// placement can never produce a second, partial copy of a live door lock.
+					if(!DoorTemplates.contains(bb, binding))
+						continue;
+					DoorBinding relative = DoorTemplates.offset(binding, -start.getX(), -start.getY(), -start.getZ());
+					this.lockableInfos.add(new LockableInfo(relative.bounds(), lkb.lock.copy(), lkb.tr, lkb.stack.copy(), lkb.id, relative));
+					continue;
+				}
 				Cuboid6i newBB = bb.intersection(lkb.bb).offset(-start.getX(), -start.getY(), -start.getZ());
 				this.lockableInfos.add(new LockableInfo(newBB, lkb.lock.copy(), lkb.tr, lkb.stack.copy(), lkb.id));
 			}
@@ -106,9 +119,11 @@ public class StructureTemplateMixin
 				? Lock.from(stack)
 				: Lock.generate(lkb.lock.id, lkb.lock.getLength(), lkb.lock.isLocked(), ThreadLocalRandom.current());
 			Transform tr = Transform.fromDirectionAndFace(settings.getRotation().rotate(settings.getMirror().getRotation(lkb.tr.dir).rotate(lkb.tr.dir)), lkb.tr.face, Direction.NORTH);
+			// The binding's anchor, controls and members move with the blocks: mirrored, rotated about the pivot, offset.
+			DoorBinding binding = lkb.binding == null ? null : DoorTemplates.place(lkb.binding, settings, start);
 			// A placed template instance is a new record whatever the captured lock's own origin was: it came from the
 			// template, so a later structure respawn may reset it as part of that structure.
-			built.add(new Lockable(bb, lock, tr, stack, level, LockOrigin.STRUCTURE_TEMPLATE));
+			built.add(new Lockable(bb, binding, lock, tr, stack, level, LockOrigin.STRUCTURE_TEMPLATE));
 		}
 		if(built.isEmpty())
 			return;
@@ -137,6 +152,10 @@ public class StructureTemplateMixin
 		this.lockableInfos.clear();
 		ListTag list = nbt.getList(KEY_LOCKABLES, Tag.TAG_COMPOUND);
 		for(int a = 0, b = list.size(); a < b; ++a)
-			this.lockableInfos.add(LockableInfo.fromNbt(list.getCompound(a)));
+		{
+			LockableInfo info = LockableInfo.fromNbt(list.getCompound(a));
+			if(info != null)
+				this.lockableInfos.add(info);
+		}
 	}
 }

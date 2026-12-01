@@ -8,6 +8,7 @@
 		"AbstractFurnaceBlockEntityMixin",
 		"AnvilMenuMixin",
 		"BaseContainerBlockEntityMixin",
+		"BlockStateBaseMixin",
 		"ChestBlockEntityMixin",
 		"ChestBlockMixin",
 		"ChestHandlerAccessor",

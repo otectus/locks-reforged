@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.UUID;
 
 import melonslise.locks.Locks;
-import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import melonslise.locks.common.capability.ILockableHandler;
 import melonslise.locks.common.capability.ISelection;
 import melonslise.locks.common.config.LocksServerConfig;
@@ -15,9 +14,6 @@ import melonslise.locks.common.init.LocksEnchantments;
 import melonslise.locks.common.init.LocksSoundEvents;
 import melonslise.locks.common.init.LockTypeRegistry;
 import melonslise.locks.common.util.Cuboid6i;
-import melonslise.locks.common.util.Lock;
-import melonslise.locks.common.util.Lockable;
-import melonslise.locks.common.util.LocksUtil;
 import melonslise.locks.common.util.Transform;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.ChestBlock;
@@ -42,6 +38,11 @@ import net.minecraft.world.level.Level;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
 import melonslise.locks.common.util.LockOrigin;
+import melonslise.locks.common.compat.door.DoorAdapter;
+import melonslise.locks.common.compat.door.DoorAdapterRegistry;
+import melonslise.locks.common.compat.door.DoorLockService;
+import melonslise.locks.common.compat.door.DoorTarget;
+import javax.annotation.Nullable;
 
 public class LockItem extends LockingItem
 {
@@ -104,8 +105,8 @@ public class LockItem extends LockingItem
 		ILockableHandler handler = world.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
 		if(handler == null)
 			return InteractionResult.PASS;
-		Int2ObjectMap<Lockable> chunkLkbs = handler.getInChunk(pos);
-		if(chunkLkbs != null && chunkLkbs.values().stream().anyMatch(lkb -> lkb.bb.intersects(pos)))
+		// Binding-aware: clicking any member of a locked garage finds its lock, so the interaction handler deals with it.
+		if(!DoorLockService.locksAt(world, pos).isEmpty())
 			return InteractionResult.PASS;
 		return LocksServerConfig.EASY_LOCK.get() ? this.easyLock(ctx) : this.freeLock(ctx);
 	}
@@ -124,28 +125,34 @@ public class LockItem extends LockingItem
 		{
 			Level world = ctx.getLevel();
 			select.set(null);
+			Cuboid6i selection = new Cuboid6i(pos1, pos);
+			// A door with changing or irregular geometry (a garage, a big door) is only ever locked whole: a manual
+			// selection on it must name that one door and nothing else. Plain doors keep their manual cuboids.
+			DoorTarget door = bindingDoorIn(world, pos, pos1, selection);
 			if (world.isClientSide)
 			{
-				world.playSound(player, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
+				if (door == null)
+					world.playSound(player, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
 				return InteractionResult.SUCCESS;
 			}
-			ItemStack stack = ctx.getItemInHand();
-			ItemStack lockStack = stack.copy();
-			lockStack.setCount(1);
-			if (EnchantmentPolicy.level(LocksEnchantments.AWARENESS, lockStack) > 0)
-				setOwner(lockStack, player.getUUID());
-			ILockableHandler handler = world.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
-			if (handler == null)
-				return InteractionResult.PASS;
-			Lockable lockable = new Lockable(new Cuboid6i(pos1, pos), Lock.from(stack), Transform.fromDirection(ctx.getClickedFace(), player.getDirection().getOpposite()), lockStack, world, LockOrigin.PLAYER);
-			if (!handler.add(lockable))
-				return InteractionResult.PASS;
-			// A lock placed on an already-open door must not leave it open: enforce the same
-			// "locked implies closed" invariant the unlock/re-lock paths go through.
-			if (lockable.lock.isLocked())
+			if (door != null)
 			{
-				LocksUtil.closeDoors(world, lockable.bb, player);
-				LocksUtil.revokeCachedHandlers(world, lockable.bb);
+				if (door.resolved() && (!contains(door.members(), pos1) || !contains(door.members(), pos)))
+				{
+					player.displayClientMessage(Component.translatable(Locks.ID + ".status.door.mixed_selection"), true);
+					return InteractionResult.FAIL;
+				}
+				return this.placeOnDoor(ctx, door);
+			}
+			ItemStack stack = ctx.getItemInHand();
+			ItemStack lockStack = this.lockStack(stack, player);
+			Transform tr = Transform.fromDirection(ctx.getClickedFace(), player.getDirection().getOpposite());
+			DoorLockService.Placement placement = DoorLockService.placeCuboid(world, selection, lockStack, tr, player, LockOrigin.PLAYER);
+			if (placement.result() != DoorLockService.PlaceResult.PLACED)
+			{
+				if (placement.message() != null)
+					player.displayClientMessage(placement.message(), true);
+				return InteractionResult.PASS;
 			}
 			world.playSound(null, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
 			if (!player.isCreative())
@@ -154,53 +161,133 @@ public class LockItem extends LockingItem
 		return InteractionResult.SUCCESS;
 	}
 
+	/**
+	 * The binding-type door a manual selection touches, through either corner or any block inside it, or null when it
+	 * touches none. Plain leaf doors return null: their cuboid locks are exact and keep working as before.
+	 */
+	@Nullable
+	private static DoorTarget bindingDoorIn(Level world, BlockPos pos, BlockPos pos1, Cuboid6i selection)
+	{
+		for (BlockPos corner : new BlockPos[] { pos, pos1 })
+		{
+			DoorTarget target = DoorLockService.resolveTarget(world, corner);
+			if (target.adapter() != null && target.adapter().usesBinding())
+				return target;
+		}
+		if (selection.volume() > LocksServerConfig.MAX_LOCKABLE_VOLUME.get())
+			return null;
+		for (BlockPos p : selection.getContainedPos())
+		{
+			if (!world.hasChunkAt(p))
+				continue;
+			DoorAdapter adapter = DoorAdapterRegistry.adapterFor(world.getBlockState(p));
+			if (adapter != null && adapter.usesBinding())
+				return DoorLockService.resolveTarget(world, p.immutable());
+		}
+		return null;
+	}
+
+	private static boolean contains(long[] members, BlockPos pos)
+	{
+		long packed = pos.asLong();
+		for (long m : members)
+			if (m == packed)
+				return true;
+		return false;
+	}
+
 	public InteractionResult easyLock(UseOnContext ctx)
 	{
 		Player player = ctx.getPlayer();
 		Level world = ctx.getLevel();
 		BlockPos pos = ctx.getClickedPos();
+		// A recognised door locks whole, through its adapter: every half, third, panel and paired leaf, closed and
+		// verified before the lock exists. A door Locks recognises but cannot resolve safely is refused with a reason;
+		// it never falls back to a one-panel lock.
+		DoorTarget door = DoorLockService.resolveTarget(world, pos);
 		if(world.isClientSide)
 		{
-			world.playSound(player, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
+			// Only the server can tell whether a door closes; no optimistic success sound for one.
+			if(!door.applicable())
+				world.playSound(player, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
 			return InteractionResult.SUCCESS;
 		}
+		if(door.applicable())
+			return this.placeOnDoor(ctx, door);
 		BlockState state = world.getBlockState(pos);
 		BlockPos pos1 = pos;
 		if(state.hasProperty(BlockStateProperties.CHEST_TYPE) && state.getValue(BlockStateProperties.CHEST_TYPE) != ChestType.SINGLE)
 			pos1 = pos.relative(ChestBlock.getConnectedDirection(state));
 		else if(state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF))
 		{
+			// A two-half block no door adapter claims: cover both halves, and pair it with a second leaf only when that
+			// leaf really is its partner (same block and facing, opposite hinge, same half).
 			pos1 = state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.LOWER ? pos.above() : pos.below();
 			if(state.hasProperty(BlockStateProperties.DOOR_HINGE) && state.hasProperty(BlockStateProperties.HORIZONTAL_FACING))
 			{
 				Direction dir = state.getValue(BlockStateProperties.HORIZONTAL_FACING);
-				BlockPos pos2 = pos1.relative(state.getValue(BlockStateProperties.DOOR_HINGE) == DoorHingeSide.LEFT ? dir.getClockWise() : dir.getCounterClockWise());
-				if(world.getBlockState(pos2).is(state.getBlock()))
+				DoorHingeSide hinge = state.getValue(BlockStateProperties.DOOR_HINGE);
+				BlockPos pos2 = pos1.relative(hinge == DoorHingeSide.LEFT ? dir.getClockWise() : dir.getCounterClockWise());
+				BlockState other = world.getBlockState(pos2);
+				if(other.is(state.getBlock()) && other.hasProperty(BlockStateProperties.DOOR_HINGE) && other.getValue(BlockStateProperties.DOOR_HINGE) != hinge
+					&& other.getValue(BlockStateProperties.HORIZONTAL_FACING) == dir
+					&& other.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == world.getBlockState(pos1).getOptionalValue(BlockStateProperties.DOUBLE_BLOCK_HALF).orElse(null))
 					pos1 = pos2;
 			}
 		}
 		ItemStack stack = ctx.getItemInHand();
-		ItemStack lockStack = stack.copy();
-		lockStack.setCount(1);
-		if (EnchantmentPolicy.level(LocksEnchantments.AWARENESS, lockStack) > 0)
-			setOwner(lockStack, player.getUUID());
-		ILockableHandler handler = world.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
-		if (handler == null)
-			return InteractionResult.PASS;
-		Lockable lockable = new Lockable(new Cuboid6i(pos, pos1), Lock.from(stack), Transform.fromDirection(ctx.getClickedFace(), player.getDirection().getOpposite()), lockStack, world, LockOrigin.PLAYER);
-		if (!handler.add(lockable))
-			return InteractionResult.PASS;
-		// A lock placed on an already-open door must not leave it open: enforce the same
-		// "locked implies closed" invariant the unlock/re-lock paths go through.
-		if (lockable.lock.isLocked())
+		ItemStack lockStack = this.lockStack(stack, player);
+		Transform tr = Transform.fromDirection(ctx.getClickedFace(), player.getDirection().getOpposite());
+		DoorLockService.Placement placement = DoorLockService.placeCuboid(world, new Cuboid6i(pos, pos1), lockStack, tr, player, LockOrigin.PLAYER);
+		if (placement.result() != DoorLockService.PlaceResult.PLACED)
 		{
-			LocksUtil.closeDoors(world, lockable.bb, player);
-			LocksUtil.revokeCachedHandlers(world, lockable.bb);
+			if (placement.message() != null)
+				player.displayClientMessage(placement.message(), true);
+			return InteractionResult.PASS;
 		}
 		world.playSound(null, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
 		if (!player.isCreative())
 			stack.shrink(1);
 		return InteractionResult.SUCCESS;
+	}
+
+	/**
+	 * The one-lock transaction for a recognised door. The item is consumed, and the close sound plays for everyone, only
+	 * once the door is verified closed and the record exists; otherwise the player is told why and keeps the lock.
+	 */
+	private InteractionResult placeOnDoor(UseOnContext ctx, DoorTarget door)
+	{
+		Player player = ctx.getPlayer();
+		Level world = ctx.getLevel();
+		BlockPos pos = ctx.getClickedPos();
+		ItemStack stack = ctx.getItemInHand();
+		ItemStack lockStack = this.lockStack(stack, player);
+		Transform tr = Transform.fromDirection(ctx.getClickedFace(), player.getDirection().getOpposite());
+		DoorLockService.Placement placement = DoorLockService.placeOnDoor(world, door, lockStack, tr, player, LockOrigin.PLAYER);
+		if (placement.result() != DoorLockService.PlaceResult.PLACED)
+		{
+			if (placement.message() != null)
+				player.displayClientMessage(placement.message(), true);
+			return InteractionResult.FAIL;
+		}
+		world.playSound(null, pos, LocksSoundEvents.LOCK_CLOSE.get(), SoundSource.BLOCKS, 1f, 1f);
+		if (placement.message() != null)
+			player.displayClientMessage(placement.message(), true);
+		if (!player.isCreative())
+			stack.shrink(1);
+		return InteractionResult.SUCCESS;
+	}
+
+	/** The single lock item a placement stores, with the held stack's key id and, for Awareness, its placer. */
+	private ItemStack lockStack(ItemStack stack, Player player)
+	{
+		// Settle the id on the held stack first, so the stored copy and any key paired from this stack agree.
+		LockingItem.getOrSetId(stack);
+		ItemStack lockStack = stack.copy();
+		lockStack.setCount(1);
+		if (EnchantmentPolicy.level(LocksEnchantments.AWARENESS, lockStack) > 0)
+			setOwner(lockStack, player.getUUID());
+		return lockStack;
 	}
 
 	@Override

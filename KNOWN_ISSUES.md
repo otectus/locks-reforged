@@ -4,6 +4,120 @@
 
 1. **Refmap warning in dev**: The mixin refmap (`locks.refmap.json`) shows "could not be read" in the dev environment. This is a known MixinGradle/ForgeGradle cosmetic issue — dev uses official (Mojang) names which match source annotations directly, so no remapping is needed. The refmap IS correctly included in the production JAR. No fix required.
 
+## Door Compatibility (new in 1.8.1)
+
+A lock on a recognised door binds the whole door and is checked on every path that opens it. Adapters live in
+`common/compat/door/` (pure planners in `plan/`), optional mod hooks in `mixin/compat/door/` with their own config
+(`locks_doors.mixins.json`, gated by `DoorCompatMixinPlugin`), and the operation boundary in `BlockStateBaseMixin`.
+
+| Mod | Verified against | Support |
+|---|---|---|
+| Macaw's Doors | 1.1.5 (CurseForge file 7618714), 1.1.2 (6146379) | Garage doors and portcullises (retracting in 1.1.5, persistent in 1.1.2), Japanese/stable doors, 193 plain doors. Any other version: unsupported, logged, new locks refused. |
+| Dramatic Doors | 1.20.1-3.3.3 | Tall, short and Create-style tall doors; coupling helper; tooth-door tick. Accepted: 1.20.1-3.3.x. |
+| Quark | 4.0-462 (Zeta 1.0-31) | Double-door requests validated; neighbour leaf checked. Accepted: 4.0-x. |
+| Double Doors | 7.4 (Collective 8.71) | Per-target checks on its direct state writes. Accepted: 7.x. |
+| ManyIdeas Doors / Core | Doors 1.2.4 with Core 1.4.2 and 1.6.1 | Big doors (binding), small double doors, redstone-key mode guard. Accepted Core: 1.4.2 to 1.6.x. |
+| Create | 6.0.8 | Stationary sliding/folding doors; contraptions refuse locked blocks and door locks. Accepted: 6.0.x. |
+
+**Verified (runtime):**
+- Dev dedicated server, fake-player interactions through the real server path (`/locksdev`, dev-only source set
+  `src/devtest`, run with `-PdoorProfile=...`):
+  - Macaw's 1.1.5: close natively without a lock; sneak-place on a lower panel binds 20 members/5 controls; another
+    player cannot open from any panel, top or side, with an empty hand or an item; redstone beside a panel and at the
+    native probe below the bottom panel refused; locked panel unbreakable; key unlock from a lower panel; sustained power
+    opens it on unlock; retraction keeps the record with no drop; three unlocked open/close cycles; relocking an open
+    door closes it first and the binding follows the regenerated panels; Awareness owner opens while locked, others and
+    redstone refused; wooden portcullis lockable with the default config; stepped arch (12 members, 3 controls) bound
+    whole and refused from its tallest top and lowest panel; creative breaking a panel keeps the lock; destroying every
+    control drops the lock exactly once. After a restart: same record, binding and protection. A relock that
+    `Max Door Span` refuses leaves the lock open and the door untouched, and `/locks relock` reports it.
+  - Macaw's 1.1.2: persistent family detected; one lock binds 10 members including a diagonal panel; no panel, diagonal
+    included, opens it; redstone refused; placing a garage block against the locked door refused (control placement
+    elsewhere succeeds); key unlock, native open, relock closes every panel; locked panel unbreakable.
+  - Dramatic Doors 3.3.3 + Double Doors 7.4: tall door locked from its upper third covers all three; no third opens it;
+    redstone at the upper third refused; an unlocked partner opens alone while its coupling leaves the locked leaf shut,
+    and the pair opens together once unlocked. Double Doors' direct write to a locked vanilla leaf is refused while the
+    unlocked leaf opens; both open once unlocked; easy lock on a valid vanilla pair covers both leaves.
+- Production jar (`locks_reforged-1.8.1.jar`, reobfuscated) on a Forge 47.2.0 dedicated server with Macaw's 1.1.5,
+  Dramatic Doors, Double Doors + Collective, Quark + Zeta, ManyIdeas Doors 1.2.4 + Core 1.6.1 + Recipes Library 2.0.1 and
+  Create 6.0.8 installed together: all nine door adapters report active, which requires each one's hooks to have applied
+  in production (including the setter overrides matched by their production names), and Create's movement check
+  registered; `/locks ensure` closes and binds a garage, a ManyIdeas big door (16 blocks), a
+  Create sliding door, a Dramatic tall door, a Macaw Japanese door and a ManyIdeas double door; redstone refused on each;
+  unlock under sustained power opens the garage; relock closes it again; ManyIdeas' own pairing cannot drive a locked
+  leaf from its unlocked partner and opens both once unlocked. The same jar with no door mod: loads cleanly, vanilla door
+  lock, redstone refusal, unlock and `/locks inspect door` work.
+
+**Not yet run (manual QA):**
+- Two players on an integrated client and a dedicated server: lock rendering at the attachment of a tall or open garage,
+  HUD tooltip, lock picking reach and Auto-Pick on a garage, key rings, Curios rings and the Master Key on bound doors,
+  offhand clicks, shocking on refused garage clicks.
+- Quark's client-driven double doors (needs a client: the message path cannot be driven from the server). Double Doors'
+  hook was exercised in the dev run only.
+- Villager and other AI against Macaw's Japanese doors, Create stations/elevators against locked world doors, Create
+  contraption assembly refusal in game, Dramatic Doors' tooth door with Blueprint, ManyIdeas' player door sensor and
+  redstone-key GUI.
+- Chunk borders, unloaded columns and reverse chunk load order for bound doors; C2ME; explosions and pistons against
+  garage panels; Carry On against a garage; structure templates with a bound door (rotation and mirroring).
+- Upgrading a world from Macaw's 1.1.2 to 1.1.5 in game (the migration is covered by planner tests only), and adoption
+  of a pre-1.8.1 manual lock on a garage.
+- ManyIdeas in a development run: Core 1.4.2 and 1.6.1 both fail Forge's dev-only DistExecutor check at construction,
+  which is not a Locks problem; ManyIdeas was verified on the production server instead.
+
+**Limitations:**
+- Doors moving on Create contraptions are not supported: assembling a locked door, a bound door or a door carrying a lock
+  is refused, and the lock stays where it was.
+- Only the listed versions are supported. Any other version of a listed mod logs an error at startup, and new locks on
+  its doors are refused; existing locks keep their data and whatever protection the remaining hooks give. Return to a
+  supported version, or unlock and remove those locks there.
+- Macaw's 1.1.5 itself writes a stale state back after a redstone toggle (a stray panel, or a top reading closed over an
+  open door). Locks models it and never relies on the top's flag, but does not change Macaw's behaviour.
+- A world saved by 1.8.1 opened with an older build sees bound door locks as plain locks over their bounding box.
+
+## Generated Containers in Modded Structures (new in 1.8.0)
+
+Fixes reports that Apotheosis towers, rogue-spawner rooms and other modded structures contained loot chests without locks. Player and server-owner documentation: [Generated locks](docs/ADMINISTRATION.md#generated-locks-chests-barrels-and-doors).
+
+**Root cause (fixed):** `LootValueCalculator` stripped the namespace from entry types and priced every entry it did not recognise at 0. All five Apotheosis 1.20 chest tables consist of `placebo:stack_entry`, `apotheosis:random_gem` and `apotheosis:random_affix_item` entries, so each was a *complete-looking* zero, and with loot-scaled tiers (default on) a zero value means no lock; the `NaN` fallback only covered tables that could not be read at all. A second, independent gap: a chunk's `locks:lock_chests` pass only sees that chunk's own block entities, so a loot chest that a feature in a neighbouring chunk places afterwards (vanilla and Apotheosis dungeons near chunk borders) was never considered.
+
+**Where things live:** `common/worldgen/locks/`. `LootTableModel` (compact reading of a table's JSON) and `LootValueEstimator` (pure valuation into a `LootEstimate` with `Completeness`), fed by `LootTableModelReloadListener`; `common/util/LootValueCalculator` holds the immutable snapshot and per-settings cache. `GeneratedContainerAdapter` / `ContainerAdapters` claim blocks and read loot facts from a live block entity or pending NBT (`ContainerContents`) through a `ContainerView`; `GeneratedContainerClassifier` turns that into a `ContainerCandidate` or a reason; `GeneratedLockPolicy` selects the tier (`UnknownLootPolicy`); `GenerationRolls` makes chance and tier deterministic; `GeneratedLockCoordinator` runs the feature, the new-chunk pass, staging and replay (`PendingGeneratedLock`, saved by the `common/capability/PendingGeneratedLocks` chunk capability), Respawning Structures regions and the `LocksGeneratedContainers` API; `GeneratedLockDiagnostics` keeps the counters. `common/command/LocksGenerationCommands` adds `/locks generation inspect|stats|explain-loot`. `GeneratedLocks#tryContainer` is gone; doors still use `GeneratedLocks#tryDoor`. No mixin, access transformer, packet or lock-storage format changed.
+
+**Deliberate behaviour changes:**
+- Unpriced loot is never worth 0. Partly priced tables never get a weaker lock than their priced part; `Unknown Loot Table Policy` decides the rest. Fully understood tables keep "below the lowest threshold, no lock".
+- `bonus_rolls` no longer adds to the estimate (it scales with luck, valued at 0), number providers without a `type` are uniform, and `group`/`sequence` children join the weighted draw instead of being summed (`alternatives` takes the first child instead of averaging). Vanilla 1.20.1 chest tables use none of these, and all 43 still price as complete.
+- A loot table that is not loaded on the server (the container would open empty) gives no lock while loot scaling is on (`no_generated_loot`).
+- Chance and tier come from `GenerationRolls` (world seed, dimension, canonical position; respawns and API calls add the game time), not from the decoration random. Enchantment rolls and lock secrets are unchanged.
+- Generated locks require `Lockable Blocks`/`Lockable Tags` and fit `Max Lockable Volume`, like manual locks.
+- Lootr containers found by generation are opt-in (`Include Lootr Containers = false`).
+- Per-container decision logging moved from debug-level lines to `Generation Diagnostics = DEBUG` (info level); `OFF` is the default. Doors keep their debug-level lines.
+
+**Verified (automated):** `test` passes with 241 tests (61 new), including the five Apotheosis 1.20 tables as trimmed fixtures pinned to upstream commit `785d26e1`, every estimator rule above, tier selection for complete, partial and unknown loot under all three policies, deterministic rolls, double-chest geometry across a chunk border, and the versioned saved data for waiting decisions.
+
+**Verified in a development dedicated server** (fresh seeded worlds, console and RCON, no player):
+- [x] Vanilla, feature on: 26 generated locks at spawn, 23 from the feature and 3 dungeon chests only the new-chunk pass caught; the new-chunk pass met 22 of the feature's locks again and left them alone (`existing_lock`). All 43 vanilla chest tables price as complete (`simple_dungeon` 19.1, steel).
+- [x] Vanilla, feature switched off by a datapack: the new-chunk pass alone locked the loot chests in the generated part of a village (a weaponsmith chest), a shipwreck (3), a ruined portal, a desert pyramid (4), a pillager outpost and nearby dungeons.
+- [x] Safety: chests, a trapped chest and an up-facing barrel placed with loot tables (and one with items) in existing chunks were never locked, before or after a restart; after the restart no chunk read back from disk was scanned (no decisions), and every lock kept its record number.
+- [x] `/place feature locks:lock_chests` on those containers locks them once (chest, trapped chest, up-facing barrel) and refuses a second time (`existing_lock`).
+- [x] Live `locks-common.toml` reloads: `Generate Trapped Chest Locks = false` and a barrel on `Generated Container Block Denylist` take effect without a restart.
+- [x] Loot stays lazy: a hopper under a locked chest receives nothing and the `LootTable` stays; after `/locks unlock` the hopper drains a normal roll and the table is consumed.
+- [x] With Apotheosis 7.4.8 (Placebo 8.6.3, Apothic Attributes 1.3.7, Patchouli 85): the five chest tables price at 17.7–29.2 (`spawner_brutal`, `_rotate`, `_swarm` complete; `chest_valuable` and `tome_tower` partial, 4% and 18% unpriced); rogue-spawner, `chest_valuable` and tower chests are locked with the feature on (79 feature + 11 new-chunk locks, the 11 all `simple_dungeon` chests) and with the feature off (74, all by the new-chunk pass); the same seed gives the tower chest the same diamond tier from either pass; an unlocked tower chest rolls Apotheosis loot (including an `apotheosis:splitting` book) into a hopper; `Loot Entry Type Values` for the two Apotheosis types and `SKIP_UNKNOWN` change `explain-loot` live. In the same world with the feature off, a woodland mansion's 7 loot chests were locked while 68 empty chests in that area stayed unlocked (`no_loot_table`).
+
+### Generated containers — Manual QA (NOT YET RUN)
+
+- [ ] A double chest across a chunk border generated naturally: one lock, the `staged` / `replayed_committed` counters, and a restart while the decision waits. (No natural cross-border double chest appeared in the tested areas; staging and replay are unit-tested only.)
+- [ ] A structure that ships prefilled chests without loot tables, in a fresh chunk.
+- [ ] Respawning Structures respawn through the new service: relock, replacement, untouched player locks.
+- [ ] Lootr pack: with `Include Lootr Containers` off and on, ordinary chests converted after being locked, per-player loot after unlock.
+- [ ] C2ME: feature and new-chunk pass under parallel generation, no deadlock, no lost waiting decisions.
+- [ ] Player client: lock models on generated barrels in all six facings and on modded chests, picking and keys on finalizer-created locks, multiplayer sync.
+- [ ] Other structure mods (YUNG's, Towns and Towers) and their containers.
+- [ ] Performance with `Generation Diagnostics = OFF` while generating a large area in a heavy pack.
+
+**Known limitations**
+- Only chunks generated from now on are affected; there is no retrofit tool for existing worlds.
+- Containers another mod places into chunks that already finished generating are only locked if that mod calls `LocksGeneratedContainers.registerPlacedRegion`. No template-placement hook was added: the new-chunk pass and the explicit API covered every case reproduced here, and a template hook cannot tell world generation from a player's structure block.
+- Estimates exclude global loot modifiers (applied only when loot is rolled, often per player).
+
 ## Commands, Enchantment Controls and Generated Barrels/Doors (new in 1.8.0)
 
 Full player and server-owner documentation is in [docs/ADMINISTRATION.md](docs/ADMINISTRATION.md); the example datapack is in [examples/arena_reset_datapack/](examples/arena_reset_datapack/README.md).
