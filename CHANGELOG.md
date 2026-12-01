@@ -1,5 +1,12 @@
 # Locks Reforged Changelog
 
+## 1.8.3 — Forge 1.20.1
+
+### Fixes
+
+- **Two Lootr chests side by side each get their own lock.** A vanilla double chest locked by world generation (or by hand) became two independent Lootr chests when Lootr converted it, but kept one lock spanning both, drawn on only one of them (`/locks info` listed it as a custom lock). Such a lock is now replaced by one lock per chest, with the same keys, combination, locked state, item and removal policy. Locks left this way by earlier versions are split the next time their chunk loads. Ordinary double chests in a Lootr pack still keep one joined lock.
+- **Lock picks and mechanisms now appear in structure loot.** The loot added to vanilla chest tables (dungeons, temples, shipwrecks, strongholds and the rest) never took effect in the 1.20.1 port: it was skipped on world load and failed with an error for every table on `/reload`. It is now a Forge global loot modifier (`locks:injected_chest_loot`) that rolls `locks:inject/<path>` into every table matching `Loot Table Injection Patterns`, so config changes apply at once and datapacks can override the extra loot like any loot table.
+
 ## 1.8.2 — Forge 1.20.1
 
 ### Key system fixes

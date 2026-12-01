@@ -8,6 +8,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import melonslise.locks.common.capability.ILockableHandler;
+import melonslise.locks.common.compat.LootrChestLocks;
 import melonslise.locks.common.compat.door.DoorAdapterRegistry;
 import melonslise.locks.common.compat.door.DoorBinding;
 import melonslise.locks.common.compat.door.DoorBindingReconciler;
@@ -52,6 +53,8 @@ public class ServerLevelMixin
 		// Evidence must be read now: by the time the deferred task runs, the operation's scope is long closed.
 		boolean expectedDoorTransition = DoorOperationContext.expectsChange(world, immutablePos)
 			&& (DoorAdapterRegistry.adapterFor(oldState) != null || DoorAdapterRegistry.adapterFor(newState) != null);
+		// Lootr converting a loot chest: a lock still spanning a former double chest is split, one lock per chest.
+		boolean lootrChest = LootrChestLocks.isLootrChest(newState);
 		world.getServer().tell(new TickTask(world.getServer().getTickCount() + 1, () ->
 		{
 			ILockableHandler handler = world.getCapability(LocksCapabilities.LOCKABLE_HANDLER).orElse(null);
@@ -60,6 +63,8 @@ public class ServerLevelMixin
 			Int2ObjectMap<Lockable> chunkLockables = handler.getInChunk(immutablePos);
 			if(chunkLockables == null || chunkLockables.isEmpty())
 				return;
+			if(lootrChest)
+				LootrChestLocks.request(world, immutablePos);
 			boolean lockable = LocksServerConfig.canLock(world, immutablePos);
 			IntArrayList toRemove = new IntArrayList();
 			for(Lockable lkb : chunkLockables.values())

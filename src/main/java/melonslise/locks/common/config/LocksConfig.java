@@ -223,7 +223,8 @@ public final class LocksConfig
 		INCLUDE_LOOTR_CONTAINERS = cfg
 			.comment("Opt in to locking Lootr containers that generation finds. A lock is shared world state, one lock for every",
 				"player, and unlocking never rolls anyone's per-player loot. Lootr converts vanilla loot chests some time after",
-				"their chunk loads; a vanilla chest that was locked before it was converted keeps its lock either way.")
+				"their chunk loads; a vanilla chest that was locked before it was converted keeps its lock either way, and a locked",
+				"double chest gets one lock per chest once Lootr has made its halves independent.")
 			.define("Include Lootr Containers", containers.lootr());
 		GENERATED_CONTAINER_BLOCK_ALLOWLIST = cfg
 			.comment("If not empty, only these container blocks receive generated locks. Exact ids ('minecraft:barrel'), prefixes",

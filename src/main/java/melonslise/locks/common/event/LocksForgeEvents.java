@@ -5,8 +5,6 @@ import java.util.List;
 import java.util.OptionalInt;
 import java.util.Optional;
 
-import com.google.gson.Gson;
-import com.google.gson.JsonElement;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import melonslise.locks.Locks;
 import melonslise.locks.common.capability.ILockableHandler;
@@ -14,6 +12,7 @@ import melonslise.locks.common.capability.ILockableStorage;
 import melonslise.locks.common.capability.ISelection;
 import melonslise.locks.common.compat.CarryOnCompat;
 import melonslise.locks.common.compat.CuriosHelper;
+import melonslise.locks.common.compat.LootrChestLocks;
 import melonslise.locks.common.compat.door.DoorAdapter;
 import melonslise.locks.common.compat.door.DoorAdapterRegistry;
 import melonslise.locks.common.compat.door.DoorBindingReconciler;
@@ -65,9 +64,6 @@ import melonslise.locks.common.util.ShockingHelper;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.packs.resources.Resource;
-import net.minecraft.server.packs.resources.ResourceManager;
-import net.minecraft.util.GsonHelper;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
@@ -80,7 +76,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.storage.loot.LootPool;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -89,7 +84,6 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraftforge.common.capabilities.ForgeCapabilities;
 import net.minecraftforge.event.AddReloadListenerEvent;
 import net.minecraftforge.event.AttachCapabilitiesEvent;
-import net.minecraftforge.event.LootTableLoadEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.TickEvent.Phase;
 import net.minecraftforge.event.entity.player.PlayerEvent;
@@ -219,6 +213,7 @@ public final class LocksForgeEvents
 		// Drop the steel snapshot so a stale state never leaks into the next world/server session.
 		NativeSteelPolicy.clear();
 		DoorBindingReconciler.clear();
+		LootrChestLocks.clear();
 	}
 
 	/**
@@ -254,40 +249,6 @@ public final class LocksForgeEvents
 			if (!missing.isEmpty())
 				Locks.LOGGER.warn("Steel Material Mode is EXTERNAL_ONLY but no steel provider supplies: {}. "
 					+ "Affected Locks recipes will be uncraftable until a mod/datapack populates the forge steel tags.", missing);
-		}
-	}
-
-	private static final Gson LOOT_GSON = net.minecraft.world.level.storage.loot.Deserializers.createLootTableSerializer().create();
-
-	@SubscribeEvent
-	public static void onLootTableLoad(LootTableLoadEvent e)
-	{
-		ResourceLocation name = e.getName();
-		if(!LocksServerConfig.matchesLootTablePattern(name))
-			return;
-		ResourceLocation injectLoc = new ResourceLocation(Locks.ID, "loot_tables/inject/" + name.getPath() + ".json");
-		net.minecraft.server.MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
-		if(server == null)
-			return;
-		ResourceManager manager = server.getResourceManager();
-		Optional<Resource> resource = manager.getResource(injectLoc);
-		if(resource.isEmpty())
-			return;
-		try(java.io.Reader reader = resource.get().openAsReader())
-		{
-			JsonElement json = GsonHelper.fromJson(LOOT_GSON, reader, JsonElement.class);
-			if(json.isJsonObject() && json.getAsJsonObject().has("pools"))
-			{
-				for(JsonElement poolJson : json.getAsJsonObject().getAsJsonArray("pools"))
-				{
-					LootPool pool = LOOT_GSON.fromJson(poolJson, LootPool.class);
-					e.getTable().addPool(pool);
-				}
-			}
-		}
-		catch(Exception ex)
-		{
-			Locks.LOGGER.error("Failed to inject loot table {}", injectLoc, ex);
 		}
 	}
 
@@ -390,6 +351,9 @@ public final class LocksForgeEvents
 			if(handler == null)
 				return;
 			handler.registerChunkStorage(ch, storage, false);
+			// A lock left over two chests that Lootr has since made independent is split, one lock per chest.
+			if(level instanceof ServerLevel serverLevel)
+				LootrChestLocks.requestChunk(serverLevel, storage);
 		});
 		// Generated containers: a freshly generated chunk is queued for its one-time pass, and any decision that was
 		// waiting for this chunk is replayed. Chunks read back from disk are never scanned.
@@ -405,6 +369,7 @@ public final class LocksForgeEvents
 		GeneratedLockCoordinator.tick(e.getServer());
 		GeneratedLockDiagnostics.tick();
 		DoorBindingReconciler.tick(e.getServer());
+		LootrChestLocks.tick(e.getServer());
 		// Nothing should ever be left here between ticks; this only guards against a scope abandoned by a crash.
 		DoorOperationContext.clearThread();
 		CreateCraftingCommit.clearThread();

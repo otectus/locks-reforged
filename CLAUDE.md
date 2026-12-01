@@ -27,6 +27,7 @@ src/main/java/melonslise/locks/
   │                  (key: credential codec, credential policy, deterministic key-use decision)
   │                  (capability: chunk storage, handler, LockRecordStore + RecordAuthority for multi-chunk records, key ring storage)
   │                  (compat/create: vault resolution, vault guard, crafter pairing commit; reflection only, no Create classes)
+  │                  (compat: LootrChestLocks splits a lock left over two chests Lootr made independent; item: InjectedChestLootModifier)
   │                  (worldgen/locks: generated-container adapters, classifier, loot valuation, new-chunk pass, generation API)
   │                  (compat/door: door adapters, bindings, guards, lock service; compat/door/plan: pure planners over a CellView)
   └── mixin/       — 32 core mixins incl. 3 accessors (block-state dispatcher, chunk, level, door, piston, explosion, enchanting, anvil,

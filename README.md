@@ -361,7 +361,7 @@ This port involved updating approximately 90 Java source files across the follow
 - **Rendering** -- Updated to GuiGraphics API and JOML math library
 - **Creative Tabs** -- Migrated from `ItemGroup` to `CreativeModeTab` via `DeferredRegister`
 - **Mixins** -- All 15 mixins updated for 1.20.1 class/method changes, including a workaround for `SignalGetter` interface default methods
-- **Loot Tables** -- Reimplemented injection via `LootTableLoadEvent`
+- **Loot Tables** -- Reimplemented injection as a Forge global loot modifier (`locks:injected_chest_loot`, since 1.8.3)
 
 See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for the full list of changes and current testing status.
 

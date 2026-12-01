@@ -4,6 +4,23 @@
 
 1. **Refmap warning in dev**: The mixin refmap (`locks.refmap.json`) shows "could not be read" in the dev environment. This is a known MixinGradle/ForgeGradle cosmetic issue — dev uses official (Mojang) names which match source annotations directly, so no remapping is needed. The refmap IS correctly included in the production JAR. No fix required.
 
+## Lootr Double Chests and Loot Injection (fixed in 1.8.3)
+
+Code: `common/compat/LootrChestLocks` (runtime) + `LootrChestSplit` (pure decision, `LootrChestSplitTest`), triggered from
+`mixin/ServerLevelMixin` and `LocksForgeEvents#onChunkLoad`; loot in `common/item/InjectedChestLootModifier`.
+
+- **Cause:** generation locks a vanilla double chest as one record over both halves. Lootr replaces each loot chest with
+  its own single Lootr chest some ticks later (`removeBlock` + `setBlock`, always `SINGLE`), and the record stayed over two
+  independent chests, drawn on one of them; `/locks info` classified it as `custom`.
+- **Fix:** a plain record over exactly two horizontal neighbours that are both chests, at least one from Lootr, and not a
+  joined pair, is replaced by one record per chest with a copy of the lock (same credential, combination, state, item,
+  origin and removal policy). Checked when a Lootr chest appears in a live level and when a chunk with such a record loads.
+- **Verified** on a production Forge 47.2.0 server with Lootr 0.7.35.94: a world saved by 1.8.2 with a joined record over
+  two converted chests was split on load; a double chest locked and converted under 1.8.3 was split live; an ordinary
+  vanilla double chest kept its one joined lock. Locks items appear in `minecraft:chests/simple_dungeon` rolls at startup
+  and after `/reload`, and not with `Loot Table Injection Patterns = []`.
+- [ ] Not yet run: a player client looking at the two lock models, picking one of them, and keys/rings on both.
+
 ## Create Vaults, Datapack Commands and Key System (new in 1.8.2)
 
 Code: credentials and key decisions in `common/key/`, ring storage in `common/capability/KeyRingInventory` + `RingLayout`,
@@ -563,7 +580,7 @@ Manual QA (needs a world with Locks + Carry On; not runnable in the headless bui
 
 - **Performance: new quaternion every frame** *(fixed)*: The original code allocated new `Quaternionf` objects on every render frame in 3 locations (`Sprite.draw`, `LocksClientForgeEvents.renderLocks`, `LocksClientUtil.worldToScreen`). Fixed by caching static `Quaternionf` fields and using JOML's in-place mutation methods (`rotationX`/`rotationY`/`rotationZ`).
 
-- **Loot injection behavior change** *(non-issue)*: The original mod merged loot pool entries directly into vanilla loot tables via mixin + GSON deserialization. The 1.20.1 port uses `LootTableLoadEvent` to add pools from inject JSON files. Investigation confirmed this produces identical gameplay results — pool names don't conflict and probability distributions are the same.
+- **Loot injection never took effect** *(fixed in 1.8.3)*: The original mod merged loot pool entries directly into vanilla loot tables via mixin + GSON deserialization. The 1.20.1 port added pools from the inject JSON files in `LootTableLoadEvent`, which did nothing on the first data load (no server and no server config yet) and threw `Invalid call stack, could not grab json context!` for every table on `/reload`. Since 1.8.3 a global loot modifier rolls `locks:inject/<path>` into each table matching `Loot Table Injection Patterns`, at roll time.
 
 - **JOML math migration** *(verified correct)*: All active quaternion/matrix operations in `LocksClientUtil.worldToScreen`, `LocksClientForgeEvents.renderLocks`, and `Sprite.draw` correctly use 1.20.1 JOML patterns. The `vec.transform(quat)` → `quat.transform(vec)` change was applied correctly throughout.
 
@@ -600,7 +617,7 @@ Manual QA (needs a world with Locks + Carry On; not runnable in the headless bui
 - [ ] Multiplayer sync when players enter lock areas (ChunkMapMixin packet fix applied in 1.3.0)
 - [ ] Structure template save/load with locks
 - [ ] Modded block compatibility (blocks without BlockEntities)
-- [ ] Loot table injection (verify lock picks/mechanisms appear in dungeon chests)
+- [x] Loot table injection (verify lock picks/mechanisms appear in dungeon chests) — verified in 1.8.3 on a production server, before and after `/reload`
 - [ ] Villager/wanderer trades (verify lock items in trade lists)
 - [ ] World generation (verify locked chests spawn in overworld)
 - [ ] Lock picking minigame UI
